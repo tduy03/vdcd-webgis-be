@@ -1,0 +1,11 @@
+﻿{
+    "document_type": "domain_registration",
+    "fields": {
+        "domain": "Tên miền.*?:\\s*(\\S+)",
+        "owner_name": "Tên chủ thể.*?\\*\\s*(.+)",
+        "cccd": "(\\d{12})",
+        "dob": "(\\d{4}-\\d{2}-\\d{2})",
+        "email": "[\\w\\.-]+@[\\w\\.-]+\\.\\w+",
+        "phone": "(?<!\\d)(?:\\+84|84|0)\\d{9}(?!\\d)"
+    }
+}

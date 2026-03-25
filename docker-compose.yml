@@ -1,0 +1,126 @@
+﻿version: '3.8'
+
+services:
+  api:
+    build: .
+    container_name: vdcd-api
+    ports:
+      - "5000:8080"
+    depends_on:
+      - redis
+      - rabbitmq
+      - postgres
+      - keycloak
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      Redis__ConnectionString: redis:6379
+      ConnectionStrings__DefaultConnection: Host=postgres;Port=5432;Database=vdcd_gis;Username=postgres;Password=123456
+      RabbitMQ__Host: rabbitmq
+      RabbitMQ__Port: 5672
+      RabbitMQ__User: guest
+      RabbitMQ__Password: guest
+      Keycloak__ServerUrl: http://keycloak:8080
+      Geoserver__Url: http://geoserver:8080/geoserver
+      Geoserver__Username: admin
+      Geoserver__Password: admin
+      Geoserver__Workspace: ne
+    volumes:
+      - D:/Product/Webgis/BaseBackend/VDCD/Uploads:/app/Uploads
+    networks:
+      - vdcd-network
+    restart: unless-stopped
+
+  redis:
+    image: redis:7
+    container_name: vdcd-redis
+    ports:
+      - "6379:6379"
+    networks:
+      - vdcd-network
+    restart: unless-stopped
+
+  rabbitmq:
+    image: rabbitmq:3-management
+    container_name: vdcd-rabbitmq
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    networks:
+      - vdcd-network
+    restart: unless-stopped
+
+  postgres:
+    image: postgis/postgis:16-3.4
+    container_name: vdcd-postgres
+    ports:
+      - "5433:5432"
+    environment:
+      POSTGRES_DB: vdcd_gis
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: 123456
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks:
+      - vdcd-network
+    restart: unless-stopped
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:24.0
+    container_name: vdcd-keycloak
+    command: start-dev
+    ports:
+      - "8080:8080"
+    environment:
+      KEYCLOAK_ADMIN: admin
+      KEYCLOAK_ADMIN_PASSWORD: admin
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
+      KC_DB_USERNAME: postgres
+      KC_DB_PASSWORD: 123456
+    depends_on:
+      - postgres
+    networks:
+      - vdcd-network
+    restart: unless-stopped
+
+  geoserver:
+    image: kartoza/geoserver:latest
+    container_name: vdcd-geoserver
+    ports:
+      - "8081:8080"
+    environment:
+      GEOSERVER_ADMIN_USER: admin
+      GEOSERVER_ADMIN_PASSWORD: admin
+      GEOSERVER_CSRF_DISABLED: "true"
+      GEOSERVER_FILEBROWSER_HIDEFS: "false"   # 👈 cho phép browse file (debug dễ hơn)
+      GEOSERVER_DATA_DIR: /opt/geoserver/data_dir
+      ALLOW_ENV_PARAMETRIZATION: "true"
+      GEOSERVER_FILESYSTEM_SANDBOX: ""
+      CATALINA_OPTS: "-DGEOSERVER_XSTREAM_WHITELIST=* -Dorg.geoserver.fileSandbox.enabled=false"
+      JAVA_OPTS: "-Dorg.geoserver.turbojpeg=false"
+    volumes:
+      - /d/Product/Webgis/BaseBackend/VDCD/Uploads:/data
+    depends_on:
+      - postgres
+    networks:
+      - vdcd-network
+    restart: unless-stopped
+
+  gdal:
+    image: ghcr.io/osgeo/gdal:ubuntu-small-3.8.5
+    container_name: vdcd-gdal
+    stdin_open: true
+    tty: true
+    volumes:
+      - D:/Product/Webgis/BaseBackend/VDCD/Uploads:/data
+    networks:
+      - vdcd-network
+    restart: unless-stopped
+
+networks:
+  vdcd-network:
+    driver: bridge
+
+volumes:
+  postgres-data:
+  geoserver-data:

@@ -1,0 +1,15 @@
+[
+  {
+    "Name": "New Profile",
+    "Projects": [
+      {
+        "Path": "VDCD\\VDCD.csproj",
+        "Action": "Start"
+      },
+      {
+        "Path": "VDCD.Worker\\VDCD.Worker.csproj",
+        "Action": "Start"
+      }
+    ]
+  }
+]

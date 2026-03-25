@@ -1,0 +1,7 @@
+.vs/
+bin/
+obj/
+# App settings (chứa secret)
+appsettings.json
+appsettings.*.json
+Uploads/
