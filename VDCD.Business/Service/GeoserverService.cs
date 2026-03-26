@@ -81,122 +81,6 @@ namespace VDCD.Business.Service
 				return false;
 			}
 		}
-
-		public async Task<string> DebugGeoServerConnectionAsync()
-		{
-			var sb = new StringBuilder();
-
-			sb.AppendLine("===== GEO SERVER CONNECTION DEBUG =====");
-			sb.AppendLine($"GeoServer URL: {_geoserverUrl}");
-			sb.AppendLine($"Workspace: {_workspace}");
-			sb.AppendLine($"Datastore: {_datastore}");
-			sb.AppendLine("");
-
-			// 1. Test connection
-			sb.AppendLine("1. Testing basic connection...");
-			var connected = await TestConnectionAsync();
-			sb.AppendLine($"   Result: {(connected ? "✅ OK" : "❌ FAILED")}");
-
-			if (!connected)
-			{
-				sb.AppendLine("   ⚠️ Không thể kết nối đến GeoServer. Kiểm tra:");
-				sb.AppendLine("      - URL GeoServer có đúng không?");
-				sb.AppendLine("      - GeoServer có đang chạy không?");
-				sb.AppendLine("      - Username/password có đúng không?");
-				return sb.ToString();
-			}
-
-			// 2. Check workspace
-			sb.AppendLine("");
-			sb.AppendLine("2. Checking workspace...");
-			var wsExists = await CheckWorkspaceExistsAsync(_workspace);
-			sb.AppendLine($"   Workspace '{_workspace}': {(wsExists ? "✅ EXISTS" : "❌ NOT FOUND")}");
-
-			if (!wsExists)
-			{
-				sb.AppendLine("   ⚠️ Workspace không tồn tại. Đang tạo mới...");
-				var created = await CreateWorkspaceAsync(_workspace);
-				sb.AppendLine($"   Kết quả tạo workspace: {(created ? "✅ Thành công" : "❌ Thất bại")}");
-			}
-
-			// 3. Check datastore
-			sb.AppendLine("");
-			sb.AppendLine("3. Checking datastore...");
-			var dsExists = await CheckDatastoreExistsAsync(_workspace, _datastore);
-			sb.AppendLine($"   Datastore '{_datastore}': {(dsExists ? "✅ EXISTS" : "❌ NOT FOUND")}");
-
-			if (!dsExists)
-			{
-				sb.AppendLine("   ⚠️ TROUBLESHOOT: Cần tạo datastore trong GeoServer UI:");
-				sb.AppendLine($"      - URL: {_geoserverUrl}/web/?wicket:bookmarkablePage=:org.geoserver.web.data.store.StorePage");
-				sb.AppendLine($"      - Workspace: {_workspace}");
-				sb.AppendLine($"      - Data Source: PostGIS");
-				sb.AppendLine($"      - Name: {_datastore}");
-				sb.AppendLine($"      - Database: Tên database của bạn");
-				sb.AppendLine($"      - Schema: public (hoặc schema chứa bảng features)");
-				sb.AppendLine($"      - User/Password: Thông tin kết nối PostgreSQL");
-			}
-
-			// 4. List existing layers
-			sb.AppendLine("");
-			sb.AppendLine("4. Existing layers in GeoServer:");
-			var layers = await GetGeoServerLayersAsync();
-			if (layers.Any())
-			{
-				foreach (var layer in layers)
-				{
-					sb.AppendLine($"   - {layer}");
-				}
-			}
-			else
-			{
-				sb.AppendLine("   Không có layer nào trong GeoServer");
-			}
-
-			return sb.ToString();
-		}
-
-		public async Task<List<string>> GetGeoServerLayersAsync()
-		{
-			try
-			{
-				var response = await _httpClient.GetAsync($"{_geoserverUrl}/rest/workspaces/{_workspace}/datastores/{_datastore}/featuretypes.json");
-				if (!response.IsSuccessStatusCode) return new List<string>();
-
-				var content = await response.Content.ReadAsStringAsync();
-				var doc = JsonDocument.Parse(content);
-
-				var layers = new List<string>();
-				if (doc.RootElement.TryGetProperty("featureTypes", out var featureTypes))
-				{
-					if (featureTypes.TryGetProperty("featureType", out var featureType))
-					{
-						if (featureType.ValueKind == JsonValueKind.Array)
-						{
-							foreach (var item in featureType.EnumerateArray())
-							{
-								if (item.TryGetProperty("name", out var name))
-								{
-									layers.Add(name.GetString());
-								}
-							}
-						}
-						else if (featureType.TryGetProperty("name", out var singleName))
-						{
-							layers.Add(singleName.GetString());
-						}
-					}
-				}
-
-				return layers;
-			}
-			catch (Exception ex)
-			{
-				_logger.LogError(ex, "Error getting GeoServer layers");
-				return new List<string>();
-			}
-		}
-
 		#endregion
 
 		#region Workspace & Datastore Management
@@ -690,182 +574,6 @@ namespace VDCD.Business.Service
 				return null;
 			}
 		}
-
-		public async Task<GeoserverLayerResponseDto> GetLayerDetailAsync1(long layerId)
-		{
-			try
-			{
-				var layer = _layerRepository.Get(false, x => x.Id == layerId);
-				if (layer == null) return null;
-
-				var bounds = await GetLayerBoundsAsync(layerId);
-				var center = new double[] { (bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2 };
-				var featureCount = _featureRepository.Gets(false, x => x.LayerId == layerId).Count();
-
-				var isRaster = layer.LayerType?.ToUpper() == "RASTER";
-				var geomType = "Polygon";
-
-				var sampleFeature = _featureRepository.Gets(false, x => x.LayerId == layerId && x.Geom != null).FirstOrDefault();
-				if (sampleFeature?.Geom != null)
-				{
-					geomType = sampleFeature.Geom.GeometryType;
-				}
-				await DebugGeoServerConnectionAsync();
-				return new GeoserverLayerResponseDto
-				{
-					Id = layer.Id.ToString(),
-					ResourceTypeCode = isRaster ? "TRUC_GIAO" : (layer.LayerType?.ToUpper() == "POINTCLOUD" ? "PC" : "VECTOR"),
-					ResourceTypeName = isRaster ? "Ảnh trực giao" : $"Lớp {geomType}",
-					Size = (featureCount * 1024).ToString(),
-					Status = "FINISHED",
-					CreatedAt = DateTime.UtcNow,
-					CreatedBy = "system",
-					UpdatedAt = DateTime.UtcNow,
-					UpdatedBy = "system",
-					Bounds = bounds,
-					Center = center,
-					MinZoom = 0,
-					MaxZoom = 22,
-					FileName = isRaster ? $"{layer.Name}.tif" : $"{layer.Name}.geojson",
-					Description = layer.Description ?? $"Layer {layer.Name} ({geomType})",
-					Url = $"{_geoserverUrl.TrimEnd('/')}/{_workspace}/wms?service=WMS&version=1.1.1&layers={_workspace}:{layer.Name}&format=image/png&transparent=true",
-					PathSegment = $"/geoserver/{_workspace}/wms?service=WMS&version=1.1.1&layers={_workspace}:{layer.Name}&format=image/png&transparent=true&bbox={{bbox-epsg-3857}}&width=256&height=256&srs=EPSG:3857",
-					Proj4 = layer.Srs switch
-					{
-						"EPSG:4326" => "+proj=longlat +datum=WGS84 +no_defs",
-						"EPSG:3857" => "+proj=merc +a=6378137 +b=6378137 +lat_ts=0 +lon_0=0 +x_0=0 +y_0=0 +k=1 +units=m +nadgrids=@null +wktext +no_defs",
-						"EPSG:3405" => "+proj=tmerc +lat_0=0 +lon_0=105 +k=0.9999 +x_0=500000 +y_0=0 +ellps=WGS84 +units=m +no_defs",
-						_ => "+proj=longlat +datum=WGS84 +no_defs"
-					}
-				};
-			}
-			catch (Exception ex)
-			{
-				_logger.LogError(ex, $"Error getting layer detail for {layerId}");
-				return null;
-			}
-		}
-		public async Task<GeoserverLayerResponseDto> GetLayerDetailAsync2(long layerId)
-		{
-			try
-			{
-				var layer = _layerRepository.Get(false, x => x.Id == layerId);
-				if (layer == null) return null;
-
-				var isRaster = layer.LayerType?.ToUpper() == "RASTER";
-
-				// 🔥 QUAN TRỌNG: lấy đúng tên layer trên GeoServer
-				var safeLayerName = Regex.Replace(layer.Name, @"[^a-zA-Z0-9_]", "_");
-				var geoLayerName = isRaster
-					? $"store_{safeLayerName}_{layer.Id}"
-					: layer.Name;
-
-				// ======================
-				// Bounds (fallback nếu raster không có feature)
-				// ======================
-				double[] bounds;
-
-				try
-				{
-					bounds = await GetLayerBoundsAsync(layerId);
-				}
-				catch
-				{
-					// fallback cho raster
-					bounds = new double[] { 0, 0, 0, 0 };
-				}
-
-				var center = new double[]
-				{
-			(bounds[0] + bounds[2]) / 2,
-			(bounds[1] + bounds[3]) / 2
-				};
-
-				var featureCount = isRaster
-					? 1
-					: _featureRepository.Gets(false, x => x.LayerId == layerId).Count();
-
-				var geomType = "Raster";
-
-				if (!isRaster)
-				{
-					var sampleFeature = _featureRepository
-						.Gets(false, x => x.LayerId == layerId && x.Geom != null)
-						.FirstOrDefault();
-
-					if (sampleFeature?.Geom != null)
-					{
-						geomType = sampleFeature.Geom.GeometryType;
-					}
-				}
-
-				// ======================
-				// URL chuẩn GeoServer
-				// ======================
-				var baseUrl = _geoserverUrl.TrimEnd('/');
-
-				var wmsUrl =
-					$"{baseUrl}/{_workspace}/wms?" +
-					$"service=WMS&version=1.1.1&request=GetMap" +
-					$"&layers={_workspace}:{geoLayerName}" +
-					$"&format=image/png&transparent=true";
-
-				var tileUrl =
-					$"/geoserver/{_workspace}/wms?" +
-					$"service=WMS&version=1.1.1&request=GetMap" +
-					$"&layers={_workspace}:{geoLayerName}" +
-					$"&format=image/png&transparent=true" +
-					$"&bbox={{bbox-epsg-3857}}&width=256&height=256&srs=EPSG:3857";
-
-				return new GeoserverLayerResponseDto
-				{
-					Id = layer.Id.ToString(),
-
-					ResourceTypeCode = isRaster ? "TRUC_GIAO" :
-						(layer.LayerType?.ToUpper() == "POINTCLOUD" ? "PC" : "VECTOR"),
-
-					ResourceTypeName = isRaster
-						? "Ảnh trực giao"
-						: $"Lớp {geomType}",
-
-					Size = (featureCount * 1024).ToString(),
-					Status = "FINISHED",
-
-					CreatedAt = DateTime.UtcNow,
-					CreatedBy = "system",
-					UpdatedAt = DateTime.UtcNow,
-					UpdatedBy = "system",
-
-					Bounds = bounds,
-					Center = center,
-
-					MinZoom = 0,
-					MaxZoom = 22,
-
-					FileName = isRaster
-						? $"{geoLayerName}.tif"
-						: $"{layer.Name}.geojson",
-
-					Description = layer.Description ?? $"Layer {layer.Name}",
-
-					Url = wmsUrl,
-					PathSegment = tileUrl,
-
-					Proj4 = layer.Srs switch
-					{
-						"EPSG:4326" => "+proj=longlat +datum=WGS84 +no_defs",
-						"EPSG:3857" => "+proj=merc +a=6378137 +b=6378137 +lat_ts=0 +lon_0=0 +x_0=0 +y_0=0 +k=1 +units=m +nadgrids=@null +wktext +no_defs",
-						_ => "+proj=longlat +datum=WGS84 +no_defs"
-					}
-				};
-			}
-			catch (Exception ex)
-			{
-				_logger.LogError(ex, $"❌ Error getting layer detail for {layerId}");
-				return null;
-			}
-		}
-
 		public async Task<List<GeoserverLayerResponseDto>> GetPublishedLayersAsync()
 		{
 			try
@@ -893,191 +601,7 @@ namespace VDCD.Business.Service
 
 		#endregion
 
-		#region Debug Methods
-
-		public async Task<string> DebugLayerDataAsync(long layerId)
-		{
-			try
-			{
-				var layer = _layerRepository.Get(false, x => x.Id == layerId);
-				if (layer == null) return "Layer not found";
-
-				var sb = new StringBuilder();
-				sb.AppendLine($"===== LAYER DEBUG: {layer.Name} (ID: {layerId}) =====");
-
-				// Đếm số features
-				var features = _featureRepository.Gets(false, x => x.LayerId == layerId).ToList();
-				sb.AppendLine($"1. Features in database: {features.Count}");
-
-				if (features.Count == 0)
-				{
-					sb.AppendLine("   ⚠️ KHÔNG CÓ DỮ LIỆU! Layer sẽ hiển thị trống.");
-					return sb.ToString();
-				}
-
-				// Kiểm tra features có geometry không
-				var featuresWithGeom = features.Count(f => f.Geom != null);
-				sb.AppendLine($"2. Features with geometry: {featuresWithGeom}/{features.Count}");
-
-				if (featuresWithGeom == 0)
-				{
-					sb.AppendLine("   ⚠️ KHÔNG CÓ GEOMETRY! Dữ liệu không có hình học.");
-					return sb.ToString();
-				}
-
-				// Lấy mẫu 1 feature để kiểm tra geometry
-				var sampleFeature = features.FirstOrDefault(f => f.Geom != null);
-				if (sampleFeature != null)
-				{
-					sb.AppendLine($"3. Sample feature:");
-					sb.AppendLine($"   - ID: {sampleFeature.Id}");
-					sb.AppendLine($"   - Geometry type: {sampleFeature.Geom?.GeometryType}");
-					sb.AppendLine($"   - Is valid: {sampleFeature.Geom?.IsValid}");
-					sb.AppendLine($"   - Is empty: {sampleFeature.Geom?.IsEmpty}");
-					sb.AppendLine($"   - SRID: {sampleFeature.Geom?.SRID}");
-
-					// Lấy bounds của geometry
-					var env = sampleFeature.Geom?.Envelope;
-					if (env != null)
-					{
-						sb.AppendLine($"   - Bounds: X({env.EnvelopeInternal.MinX:F6} - {env.EnvelopeInternal.MaxX:F6}), Y({env.EnvelopeInternal.MinY:F6} - {env.EnvelopeInternal.MaxY:F6})");
-					}
-				}
-
-				// Tính tổng bounds
-				var bounds = await GetLayerBoundsAsync(layerId);
-				sb.AppendLine($"4. Layer bounds: [{bounds[0]:F6}, {bounds[1]:F6}, {bounds[2]:F6}, {bounds[3]:F6}]");
-
-				// Kiểm tra trong GeoServer
-				sb.AppendLine($"5. GeoServer status:");
-				var layerExists = await CheckLayerExistsAsync(layer.Name);
-				sb.AppendLine($"   - Layer exists: {(layerExists ? "✅" : "❌")}");
-
-				if (layerExists)
-				{
-					var geoserverLayers = await GetGeoServerLayersAsync();
-					sb.AppendLine($"   - Layers in GeoServer: {string.Join(", ", geoserverLayers)}");
-				}
-
-				return sb.ToString();
-			}
-			catch (Exception ex)
-			{
-				return $"Error: {ex.Message}";
-			}
-		}
-
-		public async Task<string> TestLayerDisplayAsync(long layerId)
-		{
-			try
-			{
-				var layer = _layerRepository.Get(false, x => x.Id == layerId);
-				if (layer == null) return "Layer not found";
-
-				var sb = new StringBuilder();
-				sb.AppendLine($"===== TEST LAYER DISPLAY: {layer.Name} =====");
-
-				// 1. Kiểm tra dữ liệu
-				var featureCount = _featureRepository.Gets(false, x => x.LayerId == layerId).Count();
-				sb.AppendLine($"1. Features in database: {featureCount}");
-
-				// 2. Kiểm tra layer trong GeoServer
-				var layerExists = await CheckLayerExistsAsync(layer.Name);
-				sb.AppendLine($"2. Layer exists in GeoServer: {(layerExists ? "✅" : "❌")}");
-
-				if (!layerExists)
-				{
-					sb.AppendLine("   ❌ Layer chưa được publish. Cần chạy PublishLayerAsync trước.");
-					return sb.ToString();
-				}
-
-				// 3. Lấy bounds
-				var bounds = await GetLayerBoundsAsync(layerId);
-				sb.AppendLine($"3. Layer bounds: [{bounds[0]:F6}, {bounds[1]:F6}, {bounds[2]:F6}, {bounds[3]:F6}]");
-
-				// 4. Tạo URL test trực tiếp
-				var wmsUrl = $"{_geoserverUrl.TrimEnd('/')}/{_workspace}/wms?service=WMS&version=1.1.1&request=GetMap&layers={_workspace}:{layer.Name}&bbox={bounds[0]},{bounds[1]},{bounds[2]},{bounds[3]}&width=512&height=512&srs=EPSG:4326&format=image/png&transparent=true";
-
-				sb.AppendLine($"4. Test WMS URL (click để kiểm tra):");
-				sb.AppendLine($"   {wmsUrl}");
-
-				// 5. Thử GetFeature request
-				var wfsUrl = $"{_geoserverUrl.TrimEnd('/')}/{_workspace}/ows?service=WFS&version=2.0.0&request=GetFeature&typeName={_workspace}:{layer.Name}&outputFormat=application/json&count=1";
-				sb.AppendLine($"5. Test WFS URL:");
-				sb.AppendLine($"   {wfsUrl}");
-
-				// 6. Kiểm tra style
-				sb.AppendLine($"6. Style info:");
-				sb.AppendLine($"   - Layer type: {layer.LayerType ?? "Unknown"}");
-
-				return sb.ToString();
-			}
-			catch (Exception ex)
-			{
-				return $"Error: {ex.Message}";
-			}
-		}
-
-		#endregion
-
 		#region Helper Methods
-
-		private async Task<double[]> GetLayerBoundsAsync1(long layerId)
-		{
-			try
-			{
-				var features = _featureRepository.Gets(false, x => x.LayerId == layerId).ToList();
-
-				if (!features.Any() || features.All(f => f.Geom == null))
-					return new double[] { 105.0, 18.0, 106.0, 20.0 };
-
-				double minX = double.MaxValue;
-				double minY = double.MaxValue;
-				double maxX = double.MinValue;
-				double maxY = double.MinValue;
-				bool hasValidGeom = false;
-
-				foreach (var feature in features)
-				{
-					if (feature.Geom == null) continue;
-
-					var env = feature.Geom.Envelope;
-					if (env == null) continue;
-
-					minX = Math.Min(minX, env.EnvelopeInternal.MinX);
-					minY = Math.Min(minY, env.EnvelopeInternal.MinY);
-					maxX = Math.Max(maxX, env.EnvelopeInternal.MaxX);
-					maxY = Math.Max(maxY, env.EnvelopeInternal.MaxY);
-					hasValidGeom = true;
-				}
-
-				if (!hasValidGeom)
-					return new double[] { 105.0, 18.0, 106.0, 20.0 };
-
-				// Thêm một chút padding (10%)
-				double width = maxX - minX;
-				double height = maxY - minY;
-				double paddingX = width * 0.1;
-				double paddingY = height * 0.1;
-
-				// Đảm bảo padding tối thiểu
-				paddingX = Math.Max(paddingX, 0.01);
-				paddingY = Math.Max(paddingY, 0.01);
-
-				return new double[]
-				{
-					minX - paddingX,
-					minY - paddingY,
-					maxX + paddingX,
-					maxY + paddingY
-				};
-			}
-			catch (Exception ex)
-			{
-				_logger.LogError(ex, "Error calculating bounds");
-				return new double[] { 105.0, 18.0, 106.0, 20.0 };
-			}
-		}
 		private async Task<double[]> GetLayerBoundsAsync(long layerId)
 		{
 			try
@@ -1433,64 +957,6 @@ namespace VDCD.Business.Service
 				return false;
 			}
 		}
-		public async Task<bool> EnableGeoWebCacheAsync1(string workspace, string layerName)
-		{
-			try
-			{
-				var fullLayerName = $"{workspace}:{layerName}";
-
-				// Kiểm tra layer đã tồn tại trong GWC chưa
-				var checkUrl = $"{_geoserverUrl}/gwc/rest/layers/{fullLayerName}.json";
-				var checkResponse = await _httpClient.GetAsync(checkUrl);
-
-				// 🔥 DÙNG XML VỚI CẤU HÌNH ĐẦY ĐỦ GRID SUBSETS
-				var xmlContent = $@"<?xml version=""1.0"" encoding=""UTF-8""?>
-<GeoServerLayer>
-    <name>{fullLayerName}</name>
-    <enabled>true</enabled>
-    <gridSubsets>
-        <gridSubset>
-            <gridSetName>EPSG:900913</gridSetName>
-        </gridSubset>
-        <gridSubset>
-            <gridSetName>EPSG:4326</gridSetName>
-        </gridSubset>
-    </gridSubsets>
-    <metaWidthHeight>
-        <int>4</int>
-        <int>4</int>
-    </metaWidthHeight>
-    <formats>
-        <string>image/png</string>
-        <string>image/png8</string>
-    </formats>
-    <gutter>0</gutter>
-</GeoServerLayer>";
-
-				var content = new StringContent(xmlContent, Encoding.UTF8, "application/xml");
-
-				// 🔥 DÙNG PUT ĐỂ TẠO HOẶC CẬP NHẬT
-				var response = await _httpClient.PutAsync(
-					$"{_geoserverUrl}/gwc/rest/layers/{fullLayerName}.xml",
-					content
-				);
-
-				if (response.IsSuccessStatusCode)
-				{
-					_logger.LogInformation($"✅ Added {fullLayerName} to GWC with grid sets");
-					return true;
-				}
-
-				var error = await response.Content.ReadAsStringAsync();
-				_logger.LogError($"❌ Failed: {error}");
-				return false;
-			}
-			catch (Exception ex)
-			{
-				_logger.LogError(ex, "Error enabling GWC");
-				return false;
-			}
-		}
 
 		/// <summary>
 		/// Seed cache cho layer (pre-generate tiles)
@@ -1567,62 +1033,6 @@ namespace VDCD.Business.Service
 		/// <summary>
 		/// Kiểm tra trạng thái cache của layer
 		/// </summary>
-		public async Task<GwcStatusDto> GetGwcStatusAsync(string workspace, string layerName)
-		{
-			try
-			{
-				var response = await _httpClient.GetAsync(
-					$"{_geoserverUrl}/gwc/rest/layers/{workspace}:{layerName}.json"
-				);
-
-				if (!response.IsSuccessStatusCode)
-				{
-					return new GwcStatusDto { Enabled = false };
-				}
-
-				var content = await response.Content.ReadAsStringAsync();
-				var json = JsonDocument.Parse(content);
-
-				var enabled = json.RootElement
-					.GetProperty("layer")
-					.GetProperty("enabled")
-					.GetBoolean();
-
-				return new GwcStatusDto
-				{
-					Enabled = enabled,
-					LayerName = $"{workspace}:{layerName}",
-					TileUrl = $"{_geoserverUrl.TrimEnd('/')}/gwc/service/wmts?layer={workspace}:{layerName}&tilematrixset=EPSG:900913&Service=WMTS&Request=GetTile&Version=1.0.0&Format=image/png&TileMatrix=EPSG:900913:{{z}}&TileCol={{x}}&TileRow={{y}}"
-				};
-			}
-			catch (Exception ex)
-			{
-				_logger.LogError(ex, "Error getting GWC status");
-				return new GwcStatusDto { Enabled = false };
-			}
-		}
-
-		/// <summary>
-		/// Reload cache configuration
-		/// </summary>
-		public async Task<bool> ReloadCacheConfigurationAsync()
-		{
-			try
-			{
-				var response = await _httpClient.PostAsync(
-					$"{_geoserverUrl}/gwc/rest/reload",
-					null
-				);
-
-				return response.IsSuccessStatusCode;
-			}
-			catch (Exception ex)
-			{
-				_logger.LogError(ex, "Error reloading cache config");
-				return false;
-			}
-		}
-
 		#endregion
 
 		// SỬA LẠI METHOD PublishDirectRasterAsync để tích hợp GeoWebCache
@@ -1718,280 +1128,6 @@ namespace VDCD.Business.Service
 				_logger.LogError(ex, "❌ Error publishing raster with GWC");
 				return false;
 			}
-		}
-
-		/// <summary>
-		/// Tạo style RGB cải thiện, xử lý nền trắng
-		/// </summary>
-		private async Task CreateImprovedRGBStyleAsync()
-		{
-			var styleName = "raster_rgb_style_improved";
-
-			// Kiểm tra style đã tồn tại
-			var checkResponse = await _httpClient.GetAsync($"{_geoserverUrl}/rest/styles/{styleName}.json");
-			if (checkResponse.IsSuccessStatusCode)
-			{
-				_logger.LogInformation($"Style {styleName} already exists");
-				return;
-			}
-
-			// SLD với xử lý nền trắng và transparency
-			var sldContent = @"<?xml version=""1.0"" encoding=""UTF-8""?>
-<StyledLayerDescriptor version=""1.0.0"" 
-    xmlns=""http://www.opengis.net/sld"" 
-    xmlns:ogc=""http://www.opengis.net/ogc"">
-  <NamedLayer>
-    <Name>raster_rgb_improved</Name>
-    <UserStyle>
-      <Title>RGB Raster with Transparency</Title>
-      <FeatureTypeStyle>
-        <Rule>
-          <RasterSymbolizer>
-            <Opacity>1.0</Opacity>
-            <ChannelSelection>
-              <RedChannel>
-                <SourceChannelName>1</SourceChannelName>
-              </RedChannel>
-              <GreenChannel>
-                <SourceChannelName>2</SourceChannelName>
-              </GreenChannel>
-              <BlueChannel>
-                <SourceChannelName>3</SourceChannelName>
-              </BlueChannel>
-            </ChannelSelection>
-            <ColorMap>
-              <ColorMapEntry color=""#000000"" quantity=""0"" opacity=""0"" />
-              <ColorMapEntry color=""#FFFFFF"" quantity=""255"" opacity=""1"" />
-            </ColorMap>
-          </RasterSymbolizer>
-        </Rule>
-      </FeatureTypeStyle>
-    </UserStyle>
-  </NamedLayer>
-</StyledLayerDescriptor>";
-
-			var content = new StringContent(sldContent, Encoding.UTF8, "application/vnd.ogc.sld+xml");
-			var response = await _httpClient.PostAsync($"{_geoserverUrl}/rest/styles?name={styleName}", content);
-
-			if (response.IsSuccessStatusCode)
-			{
-				_logger.LogInformation($"✅ Style created: {styleName}");
-			}
-			else
-			{
-				var error = await response.Content.ReadAsStringAsync();
-				_logger.LogError($"❌ Failed to create style: {error}");
-			}
-		}
-
-		/// <summary>
-		/// Lấy tile URL đã cache (có thể dùng cho client)
-		/// </summary>
-		public string GetCachedTileUrl(string workspace, string layerName, int z, int x, int y)
-		{
-			return $"{_geoserverUrl.TrimEnd('/')}/gwc/service/wmts?" +
-				   $"layer={workspace}:{layerName}" +
-				   $"&tilematrixset=EPSG:900913" +
-				   $"&Service=WMTS" +
-				   $"&Request=GetTile" +
-				   $"&Version=1.0.0" +
-				   $"&Format=image/png" +
-				   $"&TileMatrix=EPSG:900913:{z}" +
-				   $"&TileCol={x}" +
-				   $"&TileRow={y}";
-		}
-
-		// DTO cho GeoWebCache status
-		public class GwcStatusDto
-		{
-			public bool Enabled { get; set; }
-			public string LayerName { get; set; }
-			public string TileUrl { get; set; }
-			public int CachedTileCount { get; set; }
-			public long CacheSizeBytes { get; set; }
-		}
-		public async Task<GeoserverLayerResponseDto> GetLayerDetailAsync3(long layerId)
-		{
-			try
-			{
-				var layer = _layerRepository.Get(false, x => x.Id == layerId);
-				if (layer == null) return null;
-
-				var isRaster = layer.LayerType?.ToUpper() == "RASTER";
-
-				// 🔥 QUAN TRỌNG: lấy đúng tên layer trên GeoServer
-				var safeLayerName = Regex.Replace(layer.Name, @"[^a-zA-Z0-9_]", "_");
-				var geoLayerName = isRaster
-					? $"store_{safeLayerName}_{layer.Id}"
-					: layer.Name;
-
-				// ======================
-				// Bounds (fallback nếu raster không có feature)
-				// ======================
-				double[] bounds;
-
-				try
-				{
-					bounds = await GetLayerBoundsAsync(layerId);
-				}
-				catch
-				{
-					// fallback cho raster
-					bounds = new double[] { 0, 0, 0, 0 };
-				}
-
-				var center = new double[]
-				{
-			(bounds[0] + bounds[2]) / 2,
-			(bounds[1] + bounds[3]) / 2
-				};
-
-				var featureCount = isRaster
-					? 1
-					: _featureRepository.Gets(false, x => x.LayerId == layerId).Count();
-
-				var geomType = "Raster";
-
-				if (!isRaster)
-				{
-					var sampleFeature = _featureRepository
-						.Gets(false, x => x.LayerId == layerId && x.Geom != null)
-						.FirstOrDefault();
-
-					if (sampleFeature?.Geom != null)
-					{
-						geomType = sampleFeature.Geom.GeometryType;
-					}
-				}
-
-				// ======================
-				// URL chuẩn GeoServer
-				// ======================
-				var baseUrl = _geoserverUrl.TrimEnd('/');
-
-				var wmsUrl = $"{baseUrl}/{_workspace}/wms?" +
-							 $"service=WMS&version=1.1.1&request=GetMap" +
-							 $"&layers={_workspace}:{geoLayerName}" +
-							 $"&format=image/png&transparent=true";
-
-				var tileUrl = $"/geoserver/{_workspace}/wms?" +
-							  $"service=WMS&version=1.1.1&request=GetMap" +
-							  $"&layers={_workspace}:{geoLayerName}" +
-							  $"&format=image/png&transparent=true" +
-							  $"&bbox={{bbox-epsg-3857}}&width=256&height=256&srs=EPSG:3857";
-
-				// ======================
-				// 🔥 THÊM GEO WEBCACHE INFO
-				// ======================
-				GwcInfoDto gwcInfo = null;
-
-				if (isRaster)
-				{
-					try
-					{
-						// 🔥 QUAN TRỌNG: Dùng đúng tên coverage store, không phải safeLayerName
-						var coverageStoreName = $"store_{safeLayerName}_{layer.Id}";
-						gwcInfo = await GetGwcInfoAsync(_workspace, coverageStoreName);
-					}
-					catch (Exception ex)
-					{
-						_logger.LogWarning($"Could not get GWC info for  {ex.Message}");
-					}
-				}
-
-				return new GeoserverLayerResponseDto
-				{
-					Id = layer.Id.ToString(),
-
-					ResourceTypeCode = isRaster ? "TRUC_GIAO" :
-						(layer.LayerType?.ToUpper() == "POINTCLOUD" ? "PC" : "VECTOR"),
-
-					ResourceTypeName = isRaster
-						? "Ảnh trực giao"
-						: $"Lớp {geomType}",
-
-					Size = (featureCount * 1024).ToString(),
-					Status = "FINISHED",
-
-					CreatedAt = DateTime.UtcNow,
-					CreatedBy = "system",
-					UpdatedAt = DateTime.UtcNow,
-					UpdatedBy = "system",
-
-					Bounds = bounds,
-					Center = center,
-
-					MinZoom = 0,
-					MaxZoom = 22,
-
-					FileName = isRaster
-						? $"{geoLayerName}.tif"
-						: $"{layer.Name}.geojson",
-
-					Description = layer.Description ?? $"Layer {layer.Name}",
-
-					Url = wmsUrl,
-					PathSegment = tileUrl,
-
-					Proj4 = layer.Srs switch
-					{
-						"EPSG:4326" => "+proj=longlat +datum=WGS84 +no_defs",
-						"EPSG:3857" => "+proj=merc +a=6378137 +b=6378137 +lat_ts=0 +lon_0=0 +x_0=0 +y_0=0 +k=1 +units=m +nadgrids=@null +wktext +no_defs",
-						_ => "+proj=longlat +datum=WGS84 +no_defs"
-					},
-
-					// 🔥 THÊM GWC INFO VÀO RESPONSE
-					GwcInfo = gwcInfo
-				};
-			}
-			catch (Exception ex)
-			{
-				_logger.LogError(ex, $"❌ Error getting layer detail for {layerId}");
-				return null;
-			}
-		}
-
-		// ======================
-		// THÊM METHOD LẤY GWC INFO
-		// ======================
-		public static double[] Vn2000ToWgs84(double[] bounds)
-		{
-			// bounds: [minX, minY, maxX, maxY]
-
-			// 🔥 Define source (EPSG:9215 - VN2000 TM)
-			var csFactory = new CoordinateSystemFactory();
-
-			var source = csFactory.CreateFromWkt(
-				@"PROJCS[""VN2000"",
-            GEOGCS[""VN2000"",
-                DATUM[""D_Vietnam_2000"",
-                    SPHEROID[""WGS_1984"",6378137,298.257223563]],
-                PRIMEM[""Greenwich"",0],
-                UNIT[""Degree"",0.0174532925199433]],
-            PROJECTION[""Transverse_Mercator""],
-            PARAMETER[""latitude_of_origin"",0],
-            PARAMETER[""central_meridian"",105],
-            PARAMETER[""scale_factor"",0.9999],
-            PARAMETER[""false_easting"",500000],
-            PARAMETER[""false_northing"",0],
-            UNIT[""Meter"",1]]"
-			);
-
-			// 🔥 Target (WGS84)
-			var target = GeographicCoordinateSystem.WGS84;
-
-			var transform = new CoordinateTransformationFactory()
-				.CreateFromCoordinateSystems(source, target);
-
-			// 🔁 Transform 2 điểm
-			var min = transform.MathTransform.Transform(new[] { bounds[0], bounds[1] });
-			var max = transform.MathTransform.Transform(new[] { bounds[2], bounds[3] });
-
-			return new double[]
-			{
-		min[0], min[1], // lon, lat
-        max[0], max[1]
-			};
 		}
 		/// <summary>
 		/// Lấy thông tin GeoWebCache cho layer
@@ -2091,314 +1227,8 @@ namespace VDCD.Business.Service
 			}
 		}
 
-		/// <summary>
-		/// Lấy thông tin về cache tiles
-		/// </summary>
-		private async Task<GwcTileInfoDto> GetGwcTileInfoAsync(string workspace, string layerName)
-		{
-			try
-			{
-				// Lấy thông tin từ GWC REST API
-				var response = await _httpClient.GetAsync(
-					$"{_geoserverUrl}/gwc/rest/layers/{workspace}:{layerName}.json"
-				);
-
-				if (!response.IsSuccessStatusCode)
-				{
-					return new GwcTileInfoDto
-					{
-						Status = "Not Configured",
-						CachedZoomLevels = new List<int>(),
-						EstimatedTileCount = 0
-					};
-				}
-
-				var content = await response.Content.ReadAsStringAsync();
-				var json = JsonDocument.Parse(content);
-
-				var cachedZoomLevels = new List<int>();
-
-				// Parse thông tin từ response
-				if (json.RootElement.TryGetProperty("layer", out var layerElement))
-				{
-					if (layerElement.TryGetProperty("grids", out var grids))
-					{
-						// Đọc zoom levels đã cache
-						// (Cấu trúc JSON phụ thuộc vào phiên bản GeoServer)
-					}
-				}
-
-				// Tính số tile ước tính dựa trên bounds và zoom levels
-				var bounds = await GetLayerBoundsFromGeoserverAsync(workspace, layerName);
-				var estimatedTiles = 0;
-
-				for (int z = 0; z <= 12; z++)
-				{
-					estimatedTiles += EstimateTileCountForZoom(bounds, z);
-				}
-
-				return new GwcTileInfoDto
-				{
-					Status = "Active",
-					CachedZoomLevels = Enumerable.Range(0, 13).ToList(), // Giả sử đã cache 0-12
-					EstimatedTileCount = estimatedTiles
-				};
-			}
-			catch (Exception ex)
-			{
-				_logger.LogError(ex, "Error getting tile info");
-				return new GwcTileInfoDto
-				{
-					Status = "Error",
-					CachedZoomLevels = new List<int>(),
-					EstimatedTileCount = 0
-				};
-			}
-		}
-
-		/// <summary>
-		/// Lấy bounds của layer từ GeoServer
-		/// </summary>
-		private async Task<double[]> GetLayerBoundsFromGeoserverAsync(string workspace, string layerName)
-		{
-			try
-			{
-				var response = await _httpClient.GetAsync(
-					$"{_geoserverUrl}/rest/layers/{workspace}:{layerName}.json"
-				);
-
-				if (response.IsSuccessStatusCode)
-				{
-					var content = await response.Content.ReadAsStringAsync();
-					var json = JsonDocument.Parse(content);
-
-					if (json.RootElement.TryGetProperty("layer", out var layerElement))
-					{
-						if (layerElement.TryGetProperty("resource", out var resource))
-						{
-							if (resource.TryGetProperty("nativeBoundingBox", out var bbox))
-							{
-								var minx = bbox.GetProperty("minx").GetDouble();
-								var miny = bbox.GetProperty("miny").GetDouble();
-								var maxx = bbox.GetProperty("maxx").GetDouble();
-								var maxy = bbox.GetProperty("maxy").GetDouble();
-
-								return new[] { minx, miny, maxx, maxy };
-							}
-						}
-					}
-				}
-
-				return new double[] { -180, -90, 180, 90 };
-			}
-			catch
-			{
-				return new double[] { -180, -90, 180, 90 };
-			}
-		}
-
-		/// <summary>
-		/// Ước tính số tile cho một zoom level
-		/// </summary>
-		private int EstimateTileCountForZoom(double[] bounds, int zoom)
-		{
-			try
-			{
-				// Công thức tính số tile dựa trên bounds và zoom level
-				// Giả sử sử dụng grid EPSG:900913 (Web Mercator)
-
-				var minX = bounds[0];
-				var minY = bounds[1];
-				var maxX = bounds[2];
-				var maxY = bounds[3];
-
-				// Chuyển đổi sang Web Mercator nếu cần
-				if (Math.Abs(minX) <= 180 && Math.Abs(maxX) <= 180)
-				{
-					// Chuyển từ WGS84 sang Web Mercator
-					minX = minX * 111319.9;
-					maxX = maxX * 111319.9;
-					minY = Math.Log(Math.Tan((90 + minY) * Math.PI / 360)) * 6378137;
-					maxY = Math.Log(Math.Tan((90 + maxY) * Math.PI / 360)) * 6378137;
-				}
-
-				var tileSize = 256;
-				var initialResolution = 156543.03392804097;
-				var resolution = initialResolution / Math.Pow(2, zoom);
-
-				var tileColMin = (int)Math.Floor((minX + 20037508.34) / (tileSize * resolution));
-				var tileColMax = (int)Math.Floor((maxX + 20037508.34) / (tileSize * resolution));
-				var tileRowMin = (int)Math.Floor((20037508.34 - maxY) / (tileSize * resolution));
-				var tileRowMax = (int)Math.Floor((20037508.34 - minY) / (tileSize * resolution));
-
-				var cols = tileColMax - tileColMin + 1;
-				var rows = tileRowMax - tileRowMin + 1;
-
-				return cols * rows;
-			}
-			catch
-			{
-				// Fallback: ước tính theo công thức đơn giản
-				return (int)Math.Pow(4, zoom);
-			}
-		}
-
-		// ======================
-		// DTOs CHO GWC
-		// ======================
-
-		
-
-		public class GwcTileInfoDto
-		{
-			public string Status { get; set; }
-			public List<int> CachedZoomLevels { get; set; }
-			public int EstimatedTileCount { get; set; }
-		}
 
 		// CẬP NHẬT GeoserverLayerResponseDto (nếu chưa có)
-		/*public class GeoserverLayerResponseDto
-		{
-			public string Id { get; set; }
-			public string ResourceTypeCode { get; set; }
-			public string ResourceTypeName { get; set; }
-			public string Size { get; set; }
-			public string Status { get; set; }
-			public DateTime CreatedAt { get; set; }
-			public string CreatedBy { get; set; }
-			public DateTime UpdatedAt { get; set; }
-			public string UpdatedBy { get; set; }
-			public double[] Bounds { get; set; }
-			public double[] Center { get; set; }
-			public int MinZoom { get; set; }
-			public int MaxZoom { get; set; }
-			public string FileName { get; set; }
-			public string Description { get; set; }
-			public string Url { get; set; }
-			public string PathSegment { get; set; }
-			public string Proj4 { get; set; }
-
-			// 🔥 THÊM GWC INFO
-			public GwcInfoDto GwcInfo { get; set; }
-		}*/
-		public async Task<bool> SeedCacheAsync1(long layerId, int minZoom = 0, int maxZoom = 12)
-		{
-			try
-			{
-				var layer = _layerRepository.Get(false, x => x.Id == layerId);
-				if (layer == null) return false;
-
-				var safeLayerName = Regex.Replace(layer.Name, @"[^a-zA-Z0-9_]", "_");
-				var coverageStoreName = $"store_{safeLayerName}_{layer.Id}";
-				var fullLayerName = $"{_workspace}:{coverageStoreName}";
-
-				_logger.LogInformation($"Seeding cache for {fullLayerName}");
-
-				// 1. Enable GWC
-				var gwcEnabled = await EnableGeoWebCacheAsync(_workspace, coverageStoreName);
-				if (!gwcEnabled)
-				{
-					_logger.LogError("Failed to enable GWC");
-					return false;
-				}
-
-				// 2. ĐỢI GEO SERVER XỬ LÝ CẤU HÌNH
-				await Task.Delay(3000);
-
-				// 3. KIỂM TRA LẠI LAYER TRONG GWC
-				var checkUrl = $"{_geoserverUrl}/gwc/rest/layers/{fullLayerName}.json";
-				var checkResponse = await _httpClient.GetAsync(checkUrl);
-
-				if (!checkResponse.IsSuccessStatusCode)
-				{
-					_logger.LogError($"Layer still not in GWC after enable");
-					return false;
-				}
-
-				var checkContent = await checkResponse.Content.ReadAsStringAsync();
-				_logger.LogInformation($"GWC Layer config: {checkContent}");
-
-				// 4. LẤY DANH SÁCH GRID SET CỦA LAYER
-				var gridSets = await GetLayerGridSetsAsync(fullLayerName);
-				_logger.LogInformation($"Grid sets for layer: {string.Join(", ", gridSets)}");
-
-				if (gridSets.Count == 0)
-				{
-					_logger.LogError("No grid sets configured for this layer");
-					return false;
-				}
-
-				// 5. CHỌN GRID SET ĐẦU TIÊN CÓ SẴN
-				var selectedGridSet = gridSets.Contains("EPSG:900913") ? "EPSG:900913" : gridSets[0];
-				_logger.LogInformation($"Using grid set: {selectedGridSet}");
-				// 🔥 KHÔNG CẦN KIỂM TRA GWC NỮA, VÌ LAYER ĐÃ CÓ TRONG UI
-				// Chỉ cần seed trực tiếp
-
-				var seedRequest = $@"<?xml version=""1.0"" encoding=""UTF-8""?>
-<seedRequest>
-  <name>{fullLayerName}</name>
-  <gridSetId>EPSG:900913</gridSetId>
-  <zoomStart>{minZoom}</zoomStart>
-  <zoomStop>{maxZoom}</zoomStop>
-  <format>image/png</format>
-  <type>seed</type>
-  <threadCount>2</threadCount>
-</seedRequest>";
-
-				var content = new StringContent(seedRequest, Encoding.UTF8, "text/xml");
-				var response = await _httpClient.PostAsync(
-					$"{_geoserverUrl}/gwc/rest/seed/{fullLayerName}.xml",
-					content
-				);
-
-				if (response.IsSuccessStatusCode)
-				{
-					_logger.LogInformation($"✅ Seed cache started for {fullLayerName}");
-					return true;
-				}
-
-				var error = await response.Content.ReadAsStringAsync();
-				_logger.LogError($"❌ Seed failed: {error}");
-
-				// 🔥 NẾU VẪN LỖI, THỬ DÙNG GRID SET KHÁC
-				if (error.Contains("Unknown grid set"))
-				{
-					_logger.LogInformation("Trying with EPSG:4326...");
-					var seedRequest2 = $@"<?xml version=""1.0"" encoding=""UTF-8""?>
-<seedRequest>
-  <name>{fullLayerName}</name>
-  <gridSetId>EPSG:4326</gridSetId>
-  <zoomStart>{minZoom}</zoomStart>
-  <zoomStop>{maxZoom}</zoomStop>
-  <format>image/png</format>
-  <type>seed</type>
-  <threadCount>2</threadCount>
-</seedRequest>";
-
-					var content2 = new StringContent(seedRequest2, Encoding.UTF8, "text/xml");
-					var response2 = await _httpClient.PostAsync(
-						$"{_geoserverUrl}/gwc/rest/seed/{fullLayerName}.xml",
-						content2
-					);
-
-					if (response2.IsSuccessStatusCode)
-					{
-						_logger.LogInformation($"✅ Seed cache started with EPSG:4326");
-						return true;
-					}
-
-					var error2 = await response2.Content.ReadAsStringAsync();
-					_logger.LogError($"❌ Seed failed with EPSG:4326: {error2}");
-				}
-
-				return false;
-			}
-			catch (Exception ex)
-			{
-				_logger.LogError(ex, "Seed error");
-				return false;
-			}
-		}
 		public async Task<bool> SeedCacheAsync(long layerId, int minZoom = 0, int maxZoom = 12)
 		{
 			try
@@ -2490,41 +1320,6 @@ namespace VDCD.Business.Service
 			{
 				_logger.LogError(ex, $"Error seeding with {gridSet}");
 				return false;
-			}
-		}
-
-		private async Task<string> GetLayerBoundsAsync(string fullLayerName)
-		{
-			try
-			{
-				// Lấy thông tin layer từ GeoServer
-				var response = await _httpClient.GetAsync($"{_geoserverUrl}/rest/layers/{fullLayerName}.json");
-				if (!response.IsSuccessStatusCode) return null;
-
-				var content = await response.Content.ReadAsStringAsync();
-				var json = JsonDocument.Parse(content);
-
-				if (json.RootElement.TryGetProperty("layer", out var layer))
-				{
-					if (layer.TryGetProperty("resource", out var resource))
-					{
-						if (resource.TryGetProperty("nativeBoundingBox", out var bbox))
-						{
-							var minx = bbox.GetProperty("minx").GetDouble();
-							var miny = bbox.GetProperty("miny").GetDouble();
-							var maxx = bbox.GetProperty("maxx").GetDouble();
-							var maxy = bbox.GetProperty("maxy").GetDouble();
-
-							return $"{minx},{miny},{maxx},{maxy}";
-						}
-					}
-				}
-				return null;
-			}
-			catch (Exception ex)
-			{
-				_logger.LogError(ex, "Error getting layer bounds");
-				return null;
 			}
 		}
 
@@ -2682,48 +1477,6 @@ namespace VDCD.Business.Service
 			{
 				_logger.LogError(ex, "Error clearing cache");
 				return false;
-			}
-		}
-		private async Task<List<string>> GetLayerGridSetsAsync(string fullLayerName)
-		{
-			try
-			{
-				var response = await _httpClient.GetAsync($"{_geoserverUrl}/gwc/rest/layers/{fullLayerName}.json");
-				if (!response.IsSuccessStatusCode) return new List<string>();
-
-				var content = await response.Content.ReadAsStringAsync();
-				var json = JsonDocument.Parse(content);
-
-				var gridSets = new List<string>();
-
-				// Tìm gridSubsets hoặc grids
-				if (json.RootElement.TryGetProperty("GeoServerLayer", out var layer))
-				{
-					if (layer.TryGetProperty("gridSubsets", out var subsets))
-					{
-						foreach (var subset in subsets.EnumerateArray())
-						{
-							if (subset.TryGetProperty("gridSetName", out var name))
-							{
-								gridSets.Add(name.GetString());
-							}
-						}
-					}
-					else if (layer.TryGetProperty("grids", out var grids))
-					{
-						foreach (var grid in grids.EnumerateArray())
-						{
-							gridSets.Add(grid.GetString());
-						}
-					}
-				}
-
-				return gridSets;
-			}
-			catch (Exception ex)
-			{
-				_logger.LogError(ex, "Error getting layer grid sets");
-				return new List<string>();
 			}
 		}
 		public async Task<bool> RemoveWhiteBackgroundAsync(long layerId)
@@ -2896,6 +1649,7 @@ namespace VDCD.Business.Service
 				{
 					Id = layer.Id.ToString(),
 					Name = layer.Name,
+					LayerType = layer.LayerType,
 					ResourceTypeCode = isRaster ? "TRUC_GIAO" : (layer.LayerType?.ToUpper() == "POINTCLOUD" ? "PC" : "VECTOR"),
 					ResourceTypeName = isRaster ? "Ảnh trực giao" : $"Lớp {geomType}",
 					Size = (featureCount * 1024).ToString(),
@@ -2929,81 +1683,6 @@ namespace VDCD.Business.Service
 		}
 
 		// 🔥 THÊM METHOD CHUYỂN ĐỔI TỌA ĐỘ
-		private async Task<double[]> GetRealBoundsFromGeoserverAsync(string workspace, string layerName)
-		{
-			try
-			{
-				var fullLayerName = $"{workspace}:{layerName}";
-
-				// 🔥 API ĐÚNG CHO RASTER LAYER
-				var response = await _httpClient.GetAsync($"{_geoserverUrl}/rest/workspaces/{workspace}/coveragestores/{layerName}/coverages/{layerName}.json");
-
-				if (response.IsSuccessStatusCode)
-				{
-					var content = await response.Content.ReadAsStringAsync();
-					var json = JsonDocument.Parse(content);
-
-					_logger.LogInformation($"Coverage response: {content}");
-
-					// Tìm nativeBoundingBox
-					if (json.RootElement.TryGetProperty("coverage", out var coverage))
-					{
-						if (coverage.TryGetProperty("nativeBoundingBox", out var bbox))
-						{
-							var minx = bbox.GetProperty("minx").GetDouble();
-							var miny = bbox.GetProperty("miny").GetDouble();
-							var maxx = bbox.GetProperty("maxx").GetDouble();
-							var maxy = bbox.GetProperty("maxy").GetDouble();
-
-							_logger.LogInformation($"Real bounds from GeoServer: [{minx}, {miny}, {maxx}, {maxy}]");
-							return new[] { minx, miny, maxx, maxy };
-						}
-						else if (coverage.TryGetProperty("latLonBoundingBox", out var lonLatBbox))
-						{
-							var minx = lonLatBbox.GetProperty("minx").GetDouble();
-							var miny = lonLatBbox.GetProperty("miny").GetDouble();
-							var maxx = lonLatBbox.GetProperty("maxx").GetDouble();
-							var maxy = lonLatBbox.GetProperty("maxy").GetDouble();
-
-							_logger.LogInformation($"Real bounds (lat/lon): [{minx}, {miny}, {maxx}, {maxy}]");
-							return new[] { minx, miny, maxx, maxy };
-						}
-					}
-				}
-
-				// Fallback: thử API khác
-				var fallbackResponse = await _httpClient.GetAsync($"{_geoserverUrl}/rest/layers/{fullLayerName}.json");
-				if (fallbackResponse.IsSuccessStatusCode)
-				{
-					var content = await fallbackResponse.Content.ReadAsStringAsync();
-					var json = JsonDocument.Parse(content);
-
-					if (json.RootElement.TryGetProperty("layer", out var layerElement))
-					{
-						if (layerElement.TryGetProperty("resource", out var resource))
-						{
-							if (resource.TryGetProperty("nativeBoundingBox", out var bbox))
-							{
-								var minx = bbox.GetProperty("minx").GetDouble();
-								var miny = bbox.GetProperty("miny").GetDouble();
-								var maxx = bbox.GetProperty("maxx").GetDouble();
-								var maxy = bbox.GetProperty("maxy").GetDouble();
-
-								return new[] { minx, miny, maxx, maxy };
-							}
-						}
-					}
-				}
-
-				_logger.LogWarning($"Cannot get real bounds for {fullLayerName}");
-				return null;
-			}
-			catch (Exception ex)
-			{
-				_logger.LogError(ex, "Error getting real bounds");
-				return null;
-			}
-		}
 		private async Task<double[]> GetTileCacheBoundsAsync(string workspace, string layerName)
 		{
 			try
@@ -3293,12 +1972,6 @@ namespace VDCD.Business.Service
 				_logger.LogError(ex, "Error creating style from properties");
 			}
 		}
-
-		/// <summary>
-		/// Tạo style đơn giản cho vector layer
-		/// </summary>
-
-
 		/// <summary>
 		/// Helper methods cho style
 		/// </summary>
@@ -3356,123 +2029,6 @@ namespace VDCD.Business.Service
 		// Đảm bảo method PublishVectorLayerAsync đã hoạt động tốt
 		// Method này sẽ publish layer từ PostGIS datastore
 
-/*		public async Task<bool> PublishVectorLayerAsync(long layerId)
-		{
-			try
-			{
-				var layer = _layerRepository.Get(false, x => x.Id == layerId);
-				if (layer == null) return false;
-
-				var envReady = await EnsureWorkspaceAndDatastoreAsync();
-				if (!envReady) return false;
-
-				var features = _featureRepository.Gets(false, x => x.LayerId == layerId).ToList();
-				if (!features.Any()) return false;
-
-				var sampleFeature = features.FirstOrDefault(f => f.Geom != null);
-				string geomType = sampleFeature?.Geom?.GeometryType ?? "LineString";
-
-				// ======================
-				// QUAN TRỌNG: Xác định đúng SRID từ bounds
-				// ======================
-				int nativeSrid = sampleFeature?.Geom?.SRID ?? 0;
-				var bounds = await GetLayerBoundsAsync(layerId);
-
-				// Nếu SRID = 0 hoặc bounds là tọa độ VN-2000 (khoảng 500000-700000, 2000000-2500000)
-				if (nativeSrid == 0 || (bounds[0] > 500000 && bounds[0] < 700000 && bounds[1] > 2000000 && bounds[1] < 2500000))
-				{
-					// VN-2000 zone 5 (kinh tuyến trung ương 105°)
-					nativeSrid = 3405;
-					_logger.LogInformation($"Detected VN-2000 coordinates, using EPSG:{nativeSrid}");
-
-					// Cập nhật SRID cho geometry trong database
-					await UpdateGeometrySrid(layerId, nativeSrid);
-				}
-
-				// Tính bounds chuyển đổi sang WGS84 để hiển thị đúng
-				var wgs84Bounds = await ConvertBoundsToWgs84(bounds, nativeSrid);
-
-				_logger.LogInformation($"Native SRID: EPSG:{nativeSrid}");
-				_logger.LogInformation($"Native bounds: [{bounds[0]}, {bounds[1]}, {bounds[2]}, {bounds[3]}]");
-				_logger.LogInformation($"WGS84 bounds: [{wgs84Bounds.minx}, {wgs84Bounds.miny}, {wgs84Bounds.maxx}, {wgs84Bounds.maxy}]");
-
-				// Tạo feature type với SRS đúng
-				var featureType = new
-				{
-					featureType = new
-					{
-						name = layer.Name,
-						nativeName = "features",  // Tên bảng trong PostGIS
-						title = layer.Name,
-						@abstract = layer.Description ?? $"Layer from DXF: {layer.Name}",
-						srs = $"EPSG:{nativeSrid}",  // Native SRS là VN-2000
-						nativeBoundingBox = new
-						{
-							minx = bounds[0],
-							miny = bounds[1],
-							maxx = bounds[2],
-							maxy = bounds[3],
-							crs = $"EPSG:{nativeSrid}"
-						},
-						latLonBoundingBox = new
-						{
-							minx = wgs84Bounds.minx,
-							miny = wgs84Bounds.miny,
-							maxx = wgs84Bounds.maxx,
-							maxy = wgs84Bounds.maxy,
-							crs = "EPSG:4326"  // WGS84 cho hiển thị
-						},
-						enabled = true
-					}
-				};
-
-				var jsonRequest = JsonSerializer.Serialize(featureType, new JsonSerializerOptions
-				{
-					WriteIndented = true,
-					PropertyNamingPolicy = JsonNamingPolicy.CamelCase
-				});
-
-				_logger.LogInformation($"Publishing layer with config: {jsonRequest}");
-
-				var content = new StringContent(jsonRequest, Encoding.UTF8, "application/json");
-
-				// Xóa layer cũ nếu tồn tại
-				var layerExists = await CheckLayerExistsAsync(layer.Name);
-				if (layerExists)
-				{
-					_logger.LogInformation($"Deleting existing layer: {layer.Name}");
-					await _httpClient.DeleteAsync(
-						$"{_geoserverUrl}/rest/workspaces/{_workspace}/datastores/{_datastore}/featuretypes/{layer.Name}");
-					await Task.Delay(1000);
-				}
-
-				var response = await _httpClient.PostAsync(
-					$"{_geoserverUrl}/rest/workspaces/{_workspace}/datastores/{_datastore}/featuretypes",
-					content);
-
-				if (response.IsSuccessStatusCode)
-				{
-					_logger.LogInformation($"✅ Layer {layer.Name} published successfully");
-
-					// Tạo style
-					await CreateStyleFromProperties(layer.Id);
-
-					// Cập nhật lại bounds trong GeoServer để chắc chắn
-					await RecalculateLayerBounds(layer.Name, bounds, wgs84Bounds, nativeSrid);
-
-					return true;
-				}
-
-				var error = await response.Content.ReadAsStringAsync();
-				_logger.LogError($"❌ Failed to publish layer: {error}");
-				return false;
-			}
-			catch (Exception ex)
-			{
-				_logger.LogError(ex, $"Error publishing vector layer {layerId}");
-				return false;
-			}
-		}*/
 
 		/// <summary>
 		/// Tính lại bounds sau khi publish
@@ -3639,37 +2195,6 @@ namespace VDCD.Business.Service
 		}
 
 		// Hàm chuyển đổi bounds từ VN-2000 sang WGS84
-		/*private (double minx, double miny, double maxx, double maxy) ConvertToWgs84Bounds(double[] vn2000Bounds, int srid)
-		{
-			try
-			{
-				// Nếu đã là WGS84 thì trả về nguyên
-				if (srid == 4326)
-				{
-					return (vn2000Bounds[0], vn2000Bounds[1], vn2000Bounds[2], vn2000Bounds[3]);
-				}
-
-				// Chuyển đổi từ VN-2000 sang WGS84 (công thức gần đúng)
-				// VN-2000 zone 5: kinh tuyến trung ương 105°
-				double centerY = (vn2000Bounds[1] + vn2000Bounds[3]) / 2;
-				double centerLat = centerY / 111319.9;
-				double cosLat = Math.Cos(centerLat * Math.PI / 180);
-
-				double minLng = 105 + (vn2000Bounds[0] - 500000) / (111319.9 * cosLat);
-				double maxLng = 105 + (vn2000Bounds[2] - 500000) / (111319.9 * cosLat);
-				double minLat = vn2000Bounds[1] / 111319.9;
-				double maxLat = vn2000Bounds[3] / 111319.9;
-
-				_logger.LogInformation($"Converted bounds: VN-2000 -> WGS84: ({minLng}, {minLat}) to ({maxLng}, {maxLat})");
-
-				return (Math.Min(minLng, maxLng), Math.Min(minLat, maxLat), Math.Max(minLng, maxLng), Math.Max(minLat, maxLat));
-			}
-			catch (Exception ex)
-			{
-				_logger.LogError(ex, "Error converting bounds");
-				return (vn2000Bounds[0], vn2000Bounds[1], vn2000Bounds[2], vn2000Bounds[3]);
-			}
-		}*/
 
 		/// <summary>
 		/// Publish vector layer với SRID xác định (cho DXF VN-2000)
@@ -3870,5 +2395,563 @@ namespace VDCD.Business.Service
 				return (vn2000Bounds[0], vn2000Bounds[1], vn2000Bounds[2], vn2000Bounds[3]);
 			}
 		}
+		/// <summary>
+		/// Lấy thông tin layer DXF từ GeoServer bao gồm URL GeoJSON và hỗ trợ chuyển đổi sang WGS84
+		/// </summary>
+		public async Task<DxfLayerGeoJsonDto> GetDxfLayerGeoJsonAsync(long layerId, bool convertToWgs84 = true)
+		{
+			try
+			{
+				// Lấy layer từ database
+				var layer = _layerRepository.Get(false, x => x.Id == layerId);
+				if (layer == null)
+				{
+					_logger.LogWarning($"Layer {layerId} not found");
+					return null;
+				}
+				// Lấy tên layer trong GeoServer
+				string geoserverLayerName = layer.Name;
+				var storelayername = $"store_{geoserverLayerName}_{layerId}";
+
+				// Kiểm tra xem layer đã được publish chưa
+				var layerExists = await CheckLayerExistsAsync(storelayername);
+				if (!layerExists)
+				{
+					_logger.LogWarning($"Layer {geoserverLayerName} not published in GeoServer");
+					return null;
+				}
+
+				// Xây dựng URL GeoServer
+				var baseUrl = _geoserverUrl.TrimEnd('/');
+
+				// ======================
+				// Lấy bounds TRỰC TIẾP từ GeoServer
+				// ======================
+				double[] originalBounds = null;
+				double[] wgs84Bounds = null;
+
+				try
+				{
+					// Gọi REST API để lấy thông tin feature type
+					var featureTypeUrl = $"{baseUrl}/rest/workspaces/{_workspace}/datastores/{_datastore}/featuretypes/{storelayername}.json";
+					var response = await _httpClient.GetAsync(featureTypeUrl);
+
+					if (response.IsSuccessStatusCode)
+					{
+						var content = await response.Content.ReadAsStringAsync();
+						var json = JsonDocument.Parse(content);
+
+						var featureType = json.RootElement.GetProperty("featureType");
+						if (featureType.TryGetProperty("latLonBoundingBox", out var latLonBbox))
+						{
+							var minx = latLonBbox.GetProperty("minx").GetDouble();
+							var miny = latLonBbox.GetProperty("miny").GetDouble();
+							var maxx = latLonBbox.GetProperty("maxx").GetDouble();
+							var maxy = latLonBbox.GetProperty("maxy").GetDouble();
+
+							// Kiểm tra xem có phải là tọa độ VN-2000 không (giá trị lớn)
+							// Nếu minx > 100000 và maxx < 1000000 thì khả năng là VN-2000
+							bool isVn2000 = minx > 100000 && minx < 1000000 && maxx > 100000 && maxx < 1000000;
+
+							if (isVn2000)
+							{
+								_logger.LogInformation($"latLonBoundingBox is actually VN-2000, converting to WGS84...");
+
+								// Chuyển đổi từ VN-2000 sang WGS84
+								var minWgs84 = ConvertVn2000ToWgs84(minx, miny);
+								var maxWgs84 = ConvertVn2000ToWgs84(maxx, maxy);
+
+								wgs84Bounds = new double[]
+								{
+							Math.Min(minWgs84.lng, maxWgs84.lng),
+							Math.Min(minWgs84.lat, maxWgs84.lat),
+							Math.Max(minWgs84.lng, maxWgs84.lng),
+							Math.Max(minWgs84.lat, maxWgs84.lat)
+								};
+							}
+							else
+							{
+								// Đã là WGS84
+								wgs84Bounds = new double[] { minx, miny, maxx, maxy };
+							}
+
+							_logger.LogInformation($"WGS84 bounds: [{string.Join(", ", wgs84Bounds)}]");
+						}
+						// Lấy native bounding box (hệ tọa độ gốc)
+						if (featureType.TryGetProperty("nativeBoundingBox", out var nativeBbox))
+						{
+							originalBounds = new double[]
+							{
+						nativeBbox.GetProperty("minx").GetDouble(),
+						nativeBbox.GetProperty("miny").GetDouble(),
+						nativeBbox.GetProperty("maxx").GetDouble(),
+						nativeBbox.GetProperty("maxy").GetDouble()
+							};
+							_logger.LogInformation($"Native bounds from GeoServer: [{string.Join(", ", originalBounds)}]");
+						}
+
+						// Lấy lat/lon bounding box (WGS84)
+					}
+					else
+					{
+						_logger.LogWarning($"Failed to get bounds from GeoServer: {response.StatusCode}");
+					}
+				}
+				catch (Exception ex)
+				{
+					_logger.LogError(ex, "Error getting bounds from GeoServer");
+				}
+				
+				// ======================
+				// URL cho dữ liệu gốc (VN-2000 / EPSG:3405)
+				// ======================
+				var originalGeoJsonUrl = $"{baseUrl}/{_workspace}/ows?" +
+										 $"service=WFS&version=2.0.0&request=GetFeature" +
+										 $"&typeName={_workspace}:{storelayername}" +
+										 $"&outputFormat=application/json";
+
+				var originalGeoJsonDownloadUrl = $"{baseUrl}/{_workspace}/wfs?" +
+												$"service=WFS&version=2.0.0&request=GetFeature" +
+												$"&typeName={_workspace}:{storelayername}" +
+												$"&outputFormat=application/json" +
+												$"&filename={layer.Name}.geojson";
+
+				// ======================
+				// URL cho dữ liệu đã chuyển sang WGS84 (EPSG:4326)
+				// ======================
+				string wgs84GeoJsonUrl = null;
+				string wgs84GeoJsonDownloadUrl = null;
+
+				if (convertToWgs84)
+				{
+					// Sử dụng WFS với tham số SRSNAME để chuyển đổi sang WGS84
+					wgs84GeoJsonUrl = $"{baseUrl}/{_workspace}/ows?" +
+									 $"service=WFS&version=2.0.0&request=GetFeature" +
+									 $"&typeName={_workspace}:{storelayername}" +
+									 $"&outputFormat=application/json" +
+									 $"&srsName=EPSG:4326";
+
+					wgs84GeoJsonDownloadUrl = $"{baseUrl}/{_workspace}/wfs?" +
+											 $"service=WFS&version=2.0.0&request=GetFeature" +
+											 $"&typeName={_workspace}:{storelayername}" +
+											 $"&outputFormat=application/json" +
+											 $"&srsName=EPSG:4326" +
+											 $"&filename={layer.Name}_wgs84.geojson";
+				}
+
+				// ======================
+				// URL WFS với các tham số tùy chọn khác
+				// ======================
+				var geoJsonWithLimitUrl = $"{baseUrl}/{_workspace}/ows?" +
+										 $"service=WFS&version=2.0.0&request=GetFeature" +
+										 $"&typeName={_workspace}:{storelayername}" +
+										 $"&outputFormat=application/json" +
+										 $"&count=1000";
+
+				var geoJsonWithBboxUrl = $"{baseUrl}/{_workspace}/ows?" +
+										$"service=WFS&version=2.0.0&request=GetFeature" +
+										$"&typeName={_workspace}:{storelayername}" +
+										$"&outputFormat=application/json" +
+										$"&bbox={{bbox}}";
+
+				// Đếm số lượng features
+				int featureCount = _featureRepository.Gets(false, x => x.LayerId == layerId).Count();
+
+				// Tính center từ bounds
+				double[] center = null;
+				if (wgs84Bounds != null && wgs84Bounds.Length == 4)
+				{
+					center = new double[]
+					{
+				(wgs84Bounds[0] + wgs84Bounds[2]) / 2,
+				(wgs84Bounds[1] + wgs84Bounds[3]) / 2
+					};
+				}
+
+				return new DxfLayerGeoJsonDto
+				{
+					Id = layer.Id,
+					Name = layer.Name,
+					Description = layer.Description,
+					LayerType = layer.LayerType,
+					// URL GeoJSON gốc (VN-2000)
+					GeoJsonUrl = originalGeoJsonUrl,
+					GeoJsonDownloadUrl = originalGeoJsonDownloadUrl,
+
+					// URL GeoJSON đã chuyển sang WGS84
+					GeoJsonWgs84Url = wgs84GeoJsonUrl,
+					GeoJsonWgs84DownloadUrl = wgs84GeoJsonDownloadUrl,
+
+					// URL khác
+					WmsUrl = $"{baseUrl}/{_workspace}/wms?service=WMS&version=1.1.1&request=GetMap&layers={_workspace}:{geoserverLayerName}&format=image/png&transparent=true",
+					WfsUrl = $"{baseUrl}/{_workspace}/ows?service=WFS&version=2.0.0&request=GetFeature&typeName={_workspace}:{geoserverLayerName}",
+					RestApiUrl = $"{baseUrl}/rest/workspaces/{_workspace}/datastores/{_datastore}/featuretypes/{geoserverLayerName}.json",
+
+					// URL với các tham số tùy chọn
+					GeoJsonWithLimitUrl = geoJsonWithLimitUrl,
+					GeoJsonWithBboxUrl = geoJsonWithBboxUrl,
+
+					// Thông tin layer
+					Workspace = _workspace,
+					Datastore = _datastore,
+					GeoserverLayerName = geoserverLayerName,
+					FeatureCount = featureCount,
+					OriginalSrs = layer.Srs ?? "EPSG:3405",
+					Wgs84Srs = "EPSG:4326",
+					GeomType = layer.GeomType,
+
+					// Bounds từ GeoServer
+					OriginalBounds = originalBounds,
+					Wgs84Bounds = wgs84Bounds,
+					Center = center,
+
+					// Metadata
+					Published = true,
+					LastUpdated = DateTime.UtcNow,
+
+					// Thông tin convert
+					ConvertSupported = true,
+					ConvertNote = convertToWgs84 ? "Đã hỗ trợ chuyển đổi từ VN-2000 sang WGS84" : "Không chuyển đổi, giữ nguyên hệ tọa độ gốc"
+				};
+			}
+			catch (Exception ex)
+			{
+				_logger.LogError(ex, $"Error getting GeoJSON info for layer {layerId}");
+				return null;
+			}
+		}
+		/// <summary>
+		/// Chuyển đổi tọa độ từ VN-2000 (EPSG:3405) sang WGS84 (EPSG:4326)
+		/// Sử dụng công thức gần đúng cho khu vực Việt Nam
+		/// </summary>
+		private (double lng, double lat) ConvertVn2000ToWgs84(double x, double y)
+		{
+			try
+			{
+				// Công thức chuyển đổi gần đúng từ VN-2000 zone 5 (kinh tuyến trung ương 105°)
+				// Đây là công thức đơn giản hóa, trong thực tế nên dùng thư viện ProjNet hoặc GDAL
+
+				// Giá trị x trung bình (500000 là giá trị offset của UTM)
+				double centerX = 500000;
+
+				// Tính vĩ độ từ y (y gần bằng khoảng cách theo mét từ xích đạo)
+				// 1 độ vĩ ≈ 111319.9 mét
+				double lat = y / 111319.9;
+
+				// Tính kinh độ dựa trên x
+				double cosLat = Math.Cos(lat * Math.PI / 180);
+				double lng = 105 + (x - centerX) / (111319.9 * cosLat);
+
+				// Giới hạn giá trị trong phạm vi hợp lý
+				lng = Math.Max(-180, Math.Min(180, lng));
+				lat = Math.Max(-90, Math.Min(90, lat));
+
+				return (lng, lat);
+			}
+			catch (Exception ex)
+			{
+				_logger.LogError(ex, $"Error converting coordinates: x={x}, y={y}");
+				// Fallback: chia tỷ lệ đơn giản
+				return (x / 100000, y / 100000);
+			}
+		}
+
+		/// <summary>
+		/// Lấy bounds của layer từ GeoServer
+		/// </summary>
+		public async Task<LayerBoundsDto> GetLayerBoundsFromGeoserverAsync(long layerId)
+		{
+			try
+			{
+				var layer = _layerRepository.Get(false, x => x.Id == layerId);
+				if (layer == null) return null;
+
+				var geoserverLayerName = layer.Name;
+				var baseUrl = _geoserverUrl.TrimEnd('/');
+
+				// Gọi REST API để lấy thông tin feature type
+				var featureTypeUrl = $"{baseUrl}/rest/workspaces/{_workspace}/datastores/{_datastore}/featuretypes/{geoserverLayerName}.json";
+				var response = await _httpClient.GetAsync(featureTypeUrl);
+
+				if (!response.IsSuccessStatusCode)
+				{
+					_logger.LogError($"Failed to get layer bounds: {response.StatusCode}");
+					return null;
+				}
+
+				var content = await response.Content.ReadAsStringAsync();
+				var json = JsonDocument.Parse(content);
+
+				var featureType = json.RootElement.GetProperty("featureType");
+
+				var result = new LayerBoundsDto();
+
+				// Lấy native bounding box (hệ tọa độ gốc)
+				if (featureType.TryGetProperty("nativeBoundingBox", out var nativeBbox))
+				{
+					result.NativeBounds = new double[]
+					{
+				nativeBbox.GetProperty("minx").GetDouble(),
+				nativeBbox.GetProperty("miny").GetDouble(),
+				nativeBbox.GetProperty("maxx").GetDouble(),
+				nativeBbox.GetProperty("maxy").GetDouble()
+					};
+					result.NativeSrs = featureType.GetProperty("srs").GetString();
+				}
+
+				// Lấy lat/lon bounding box (WGS84)
+				if (featureType.TryGetProperty("latLonBoundingBox", out var latLonBbox))
+				{
+					result.Wgs84Bounds = new double[]
+					{
+				latLonBbox.GetProperty("minx").GetDouble(),
+				latLonBbox.GetProperty("miny").GetDouble(),
+				latLonBbox.GetProperty("maxx").GetDouble(),
+				latLonBbox.GetProperty("maxy").GetDouble()
+					};
+				}
+
+				// Tính center
+				if (result.NativeBounds != null)
+				{
+					result.Center = new double[]
+					{
+				(result.NativeBounds[0] + result.NativeBounds[2]) / 2,
+				(result.NativeBounds[1] + result.NativeBounds[3]) / 2
+					};
+				}
+
+				return result;
+			}
+			catch (Exception ex)
+			{
+				_logger.LogError(ex, $"Error getting bounds from GeoServer for layer {layerId}");
+				return null;
+			}
+		}
+
+		/// <summary>
+		/// DTO cho bounds của layer
+		/// </summary>
+		/// <summary>
+		/// DTO cho bounds của layer từ GeoServer
+		/// </summary>
+		public class LayerBoundsDto
+		{
+			/// <summary>
+			/// ID layer
+			/// </summary>
+			public long LayerId { get; set; }
+
+			/// <summary>
+			/// Tên layer
+			/// </summary>
+			public string LayerName { get; set; }
+
+			/// <summary>
+			/// Bounds trong hệ tọa độ gốc
+			/// </summary>
+			public double[] NativeBounds { get; set; }
+
+			/// <summary>
+			/// Hệ tọa độ gốc
+			/// </summary>
+			public string NativeSrs { get; set; }
+
+			/// <summary>
+			/// Bounds trong WGS84 (EPSG:4326)
+			/// </summary>
+			public double[] Wgs84Bounds { get; set; }
+
+			/// <summary>
+			/// Tâm layer
+			/// </summary>
+			public double[] Center { get; set; }
+
+			/// <summary>
+			/// Min X (bounds gốc)
+			/// </summary>
+			public double MinX => NativeBounds?[0] ?? 0;
+
+			/// <summary>
+			/// Min Y (bounds gốc)
+			/// </summary>
+			public double MinY => NativeBounds?[1] ?? 0;
+
+			/// <summary>
+			/// Max X (bounds gốc)
+			/// </summary>
+			public double MaxX => NativeBounds?[2] ?? 0;
+
+			/// <summary>
+			/// Max Y (bounds gốc)
+			/// </summary>
+			public double MaxY => NativeBounds?[3] ?? 0;
+		}
+		/// <summary>
+		/// DTO cho thông tin GeoJSON của layer DXF
+		/// </summary>
+		public class DxfLayerGeoJsonDto
+		{
+			/// <summary>
+			/// ID của layer
+			/// </summary>
+			public long Id { get; set; }
+
+			/// <summary>
+			/// Tên layer
+			/// </summary>
+			public string? Name { get; set; }
+			public string? LayerType { get; set; }
+			/// <summary>
+			/// Mô tả layer
+			/// </summary>
+			public string? Description { get; set; }
+
+			// ======================
+			// URL GeoJSON
+			// ======================
+
+			/// <summary>
+			/// URL GeoJSON gốc (VN-2000 / EPSG:3405)
+			/// </summary>
+			public string? GeoJsonUrl { get; set; }
+
+			/// <summary>
+			/// URL tải GeoJSON gốc dưới dạng file
+			/// </summary>
+			public string? GeoJsonDownloadUrl { get; set; }
+
+			/// <summary>
+			/// URL GeoJSON đã chuyển sang WGS84 (EPSG:4326)
+			/// </summary>
+			public string? GeoJsonWgs84Url { get; set; }
+
+			/// <summary>
+			/// URL tải GeoJSON đã chuyển sang WGS84 dưới dạng file
+			/// </summary>
+			public string? GeoJsonWgs84DownloadUrl { get; set; }
+
+			/// <summary>
+			/// URL WFS với limit (giới hạn số lượng features)
+			/// </summary>
+			public string? GeoJsonWithLimitUrl { get; set; }
+
+			/// <summary>
+			/// URL WFS với bbox filter
+			/// </summary>
+			public string? GeoJsonWithBboxUrl { get; set; }
+
+			// ======================
+			// URL dịch vụ GeoServer
+			// ======================
+
+			/// <summary>
+			/// URL WMS để hiển thị trên bản đồ
+			/// </summary>
+			public string? WmsUrl { get; set; }
+
+			/// <summary>
+			/// URL WFS để lấy dữ liệu
+			/// </summary>
+			public string? WfsUrl { get; set; }
+
+			/// <summary>
+			/// URL REST API của GeoServer
+			/// </summary>
+			public string? RestApiUrl { get; set; }
+
+			// ======================
+			// Thông tin GeoServer
+			// ======================
+
+			/// <summary>
+			/// Workspace trong GeoServer
+			/// </summary>
+			public string? Workspace { get; set; }
+
+			/// <summary>
+			/// Datastore trong GeoServer
+			/// </summary>
+			public string? Datastore { get; set; }
+
+			/// <summary>
+			/// Tên layer trong GeoServer
+			/// </summary>
+			public string? GeoserverLayerName { get; set; }
+
+			// ======================
+			// Thông tin dữ liệu
+			// ======================
+
+			/// <summary>
+			/// Số lượng features trong layer
+			/// </summary>
+			public int? FeatureCount { get; set; }
+
+			/// <summary>
+			/// Hệ tọa độ gốc (VD: EPSG:3405 - VN-2000)
+			/// </summary>
+			public string? OriginalSrs { get; set; }
+
+			/// <summary>
+			/// Hệ tọa độ WGS84 (EPSG:4326)
+			/// </summary>
+			public string? Wgs84Srs { get; set; }
+
+			/// <summary>
+			/// Loại geometry (Point, LineString, Polygon, Mixed)
+			/// </summary>
+			public string? GeomType { get; set; }
+
+			// ======================
+			// Bounds và Center
+			// ======================
+
+			/// <summary>
+			/// Bounds trong hệ tọa độ gốc (từ GeoServer)
+			/// </summary>
+			public double[]? OriginalBounds { get; set; }
+
+			/// <summary>
+			/// Bounds trong WGS84 (từ GeoServer)
+			/// </summary>
+			public double[]? Wgs84Bounds { get; set; }
+
+			/// <summary>
+			/// Tâm của layer
+			/// </summary>
+			public double[]? Center { get; set; }
+
+			// ======================
+			// Trạng thái và metadata
+			// ======================
+
+			/// <summary>
+			/// Layer đã được publish chưa
+			/// </summary>
+			public bool? Published { get; set; }
+
+			/// <summary>
+			/// Thời gian cập nhật cuối
+			/// </summary>
+			public DateTime? LastUpdated { get; set; }
+
+			/// <summary>
+			/// Hỗ trợ chuyển đổi tọa độ không
+			/// </summary>
+			public bool? ConvertSupported { get; set; }
+
+			/// <summary>
+			/// Ghi chú về chuyển đổi tọa độ
+			/// </summary>
+			public string? ConvertNote { get; set; }
+
+			/// <summary>
+			/// Metadata bổ sung (JSON string)
+			/// </summary>
+			public string? Metadata { get; set; }
+		}
 	}
+	
 }

@@ -5,6 +5,7 @@ using System.Text;
 using System.Threading.Tasks;
 using VDCD.Entities.DTO.Request;
 using VDCD.Entities.Entities;
+using static VDCD.Business.Service.GeoserverService;
 
 namespace VDCD.Business.IService
 {
@@ -32,5 +33,6 @@ namespace VDCD.Business.IService
 		Task<bool> TruncateCacheAsync(string workspace, string layerName);
 		Task<bool> RemoveWhiteBackgroundAsync(long layerId);
 		Task<bool> PublishVectorLayerWithSridAsync(long layerId, int srid = 3405);
+		Task<DxfLayerGeoJsonDto> GetDxfLayerGeoJsonAsync(long layerId, bool convertToWgs84 = true);
 	}
 }

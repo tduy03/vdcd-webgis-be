@@ -36,43 +36,6 @@ namespace VDCD.Controllers
 			});
 		}
 
-		// POST: api/geoserver/layer/{layerId}/publish
-		[HttpPost("layer/{layerId}/publish")]
-		public async Task<ActionResult> PublishLayer(long layerId)
-		{
-			var result = await _geoserverService.PublishLayerAsync(layerId);
-			if (result)
-			{
-				var layerInfo = await _geoserverService.GetLayerDetailAsync(layerId);
-				return Ok(new
-				{
-					message = "Layer published successfully",
-					layer = layerInfo
-				});
-			}
-			return StatusCode(500, new { error = "Failed to publish layer" });
-		}
-
-		// POST: api/geoserver/layer/{layerId}/unpublish
-		[HttpPost("layer/{layerId}/unpublish")]
-		public async Task<ActionResult> UnpublishLayer(long layerId)
-		{
-			var result = await _geoserverService.UnpublishLayerAsync(layerId);
-			if (result)
-				return Ok(new { message = "Layer unpublished successfully" });
-			return StatusCode(500, new { error = "Failed to unpublish layer" });
-		}
-
-		// GET: api/geoserver/layer/{layerId}/tiles
-		[HttpGet("layer/{layerId}/tiles")]
-		public async Task<ActionResult<TileInfoDto>> GetLayerTileInfo(long layerId)
-		{
-			var tileInfo = await _geoserverService.GetTileInfoAsync(layerId);
-			if (tileInfo == null)
-				return NotFound(new { error = "Layer not published" });
-			return Ok(tileInfo);
-		}
-
 		// GET: api/geoserver/layer/{layerId}
 		[HttpGet("layer/{layerId}")]
 		public async Task<ActionResult<GeoserverLayerResponseDto>> GetLayerDetail(long layerId)
@@ -83,77 +46,16 @@ namespace VDCD.Controllers
 			return Ok(layer);
 		}
 
-		// GET: api/geoserver/layers
-		[HttpGet("layers")]
-		public async Task<ActionResult<List<GeoserverLayerResponseDto>>> GetPublishedLayers()
+		[HttpGet("dxf-geojson/{layerId}")]
+		public async Task<IActionResult> GetDxfGeoJson(long layerId, [FromQuery] bool convertToWgs84 = true)
 		{
-			var layers = await _geoserverService.GetPublishedLayersAsync();
-			return Ok(layers);
-		}
-
-		// GET: api/geoserver/layers/format-map - API chính trả dữ liệu giống ảnh
-		[HttpGet("layers/format-map")]
-		public async Task<ActionResult<List<GeoserverLayerResponseDto>>> GetLayersInMapFormat()
-		{
-			var layers = await _geoserverService.GetPublishedLayersAsync();
-			return Ok(layers);
-		}
-		// Thêm vào FilesController hoặc tạo controller riêng
-		[HttpGet("layers/{layerId}/info")]
-		public async Task<IActionResult> GetLayerInfo(long layerId)
-		{
-			var layer = _layerRepository.Get(layerId);
-			if (layer == null) return NotFound();
-
-			var metadata = new Dictionary<string, object>();
-			if (!string.IsNullOrEmpty(layer.Metadata))
+			var result = await _geoserverService.GetDxfLayerGeoJsonAsync(layerId, convertToWgs84);
+			if (result == null)
 			{
-				metadata = JsonSerializer.Deserialize<Dictionary<string, object>>(layer.Metadata);
+				return NotFound(new { message = $"Layer {layerId} not found or not published" });
 			}
 
-			var wmsUrl = $"{_geoserverUrl}/ne/wms?service=WMS&version=1.1.1&request=GetMap&layers=ne:{layer.Name}&format=image/png";
-
-			var bounds = new double[] { 0, 0, 0, 0 };
-			if (metadata.ContainsKey("minX") && metadata.ContainsKey("maxX") &&
-				metadata.ContainsKey("minY") && metadata.ContainsKey("maxY"))
-			{
-				try
-				{
-					bounds = new double[]
-					{
-				GetDoubleValue(metadata["minX"]),
-				GetDoubleValue(metadata["minY"]),
-				GetDoubleValue(metadata["maxX"]),
-				GetDoubleValue(metadata["maxY"])
-					};
-				}
-				catch (Exception ex)
-				{
-					// Log lỗi nếu cần
-					Console.WriteLine($"Error parsing bounds: {ex.Message}");
-				}
-			}
-
-			return Ok(new
-			{
-				layer.Id,
-				layer.Name,
-				layer.LayerType,
-				layer.Description,
-				wmsUrl,
-				bounds,
-				metadata
-			});
-		}
-
-		private double GetDoubleValue(object value)
-		{
-			if (value is JsonElement jsonElement)
-			{
-				return jsonElement.GetDouble();
-			}
-
-			return Convert.ToDouble(value);
+			return Ok(result);
 		}
 		// Trong Controller
 		[HttpPost("seed/{layerId}")]

@@ -43,10 +43,6 @@ public class GdalService
 			{
 				await ProcessGeoTiff(file, fileName);
 			}
-			else if (extension == ".dwg")
-			{
-				await ProcessDwg(file, fileName);
-			}
 			else if (extension == ".dxf")
 			{
 				await ProcessDxf(file, fileName);
@@ -203,13 +199,6 @@ public class GdalService
 		}
 	}
 	#endregion
-
-	#region Xử lý DWG/DXF - Vector với màu sắc
-	private async Task ProcessDwg(VDCD.Entities.Entities.File file, string fileName)
-	{
-		await ProcessCadFile(file, fileName, "dwg");
-	}
-
 	#region Xử lý DXF - Lưu vào PostGIS
 
 	/// <summary>
@@ -457,51 +446,6 @@ public class GdalService
 			Console.WriteLine($"      ⚠️ Errors: {errors.Count}");
 		}
 	}
-	// Cách 1: Kiểm tra thông qua CoordinateSequence
-	// Thêm method debug
-	private void DebugGeometryInfo(Geometry geom, string featureId)
-	{
-		if (geom == null) return;
-
-		Console.WriteLine($"   Debug - Feature {featureId}:");
-		Console.WriteLine($"      Type: {geom.GeometryType}");
-		Console.WriteLine($"      SRID: {geom.SRID}");
-		Console.WriteLine($"      NumPoints: {geom.NumPoints}");
-
-		// Kiểm tra coordinates đầu tiên
-		var firstCoord = geom.Coordinates.FirstOrDefault();
-		if (firstCoord != null)
-		{
-			Console.WriteLine($"      First coordinate: X={firstCoord.X}, Y={firstCoord.Y}, Z={firstCoord.Z}");
-		}
-
-		// Kiểm tra cụ thể theo từng loại
-		if (geom is Point point)
-		{
-			Console.WriteLine($"      Point HasZ (via sequence): {point.CoordinateSequence?.HasZ}");
-			Console.WriteLine($"      Point Sequence Ordinates: {point.CoordinateSequence?.Ordinates}");
-		}
-		else if (geom is LineString line)
-		{
-			Console.WriteLine($"      LineString HasZ (via sequence): {line.CoordinateSequence?.HasZ}");
-			Console.WriteLine($"      LineString Sequence Ordinates: {line.CoordinateSequence?.Ordinates}");
-		}
-		else if (geom is Polygon poly)
-		{
-			Console.WriteLine($"      Polygon ExteriorRing HasZ: {poly.ExteriorRing?.CoordinateSequence?.HasZ}");
-		}
-	}
-	private bool HasZDimension(Geometry geom)
-	{
-		if (geom.IsEmpty) return false;
-
-		var coordinates = geom.Coordinates;
-		if (coordinates.Length == 0) return false;
-
-		// Kiểm tra coordinate đầu tiên có Z value không
-		return !double.IsNaN(coordinates[0].Z);
-	}
-
 	// Hoặc cách 2: Ép kiểu và kiểm tra
 	/// <summary>
 	/// Lấy thông tin từ DXF file
@@ -819,188 +763,6 @@ public class GdalService
 	}
 
 	#endregion
-
-	private async Task ProcessCadFile(VDCD.Entities.Entities.File file, string fileName, string fileType)
-	{
-		var layer = new Layer
-		{
-			ProjectId = file.ProjectId,
-			FileId = file.Id,
-			Name = Path.GetFileNameWithoutExtension(file.FileName),
-			Description = $"{fileType.ToUpper()} layer from {file.FileName}",
-			LayerType = "vector",
-			Srs = "EPSG:4326",
-			GeomType = "mixed"
-		};
-
-		_layerRepository.Create(layer);
-		await _context.SaveChangesAsync();
-
-		var outputDir = Path.GetDirectoryName(file.FilePath);
-		var geojsonFile = Path.Combine(outputDir, $"{layer.Id}.geojson");
-		var finalFile = Path.Combine(outputDir, $"{layer.Id}_4326.geojson");
-
-		try
-		{
-			Console.WriteLine($"📥 Reading {fileType.ToUpper()} file: {file.FilePath}");
-
-			var dockerFileName = Path.GetFileName(file.FilePath);
-			var dockerGeojsonName = Path.GetFileName(geojsonFile);
-
-			// Chuyển đổi CAD sang GeoJSON với giữ màu sắc
-			var cmd1 = $@"docker exec vdcd-gdal ogr2ogr 
-                -f GeoJSON 
-                /data/{dockerGeojsonName} 
-                /data/{dockerFileName} 
-                -lco COORDINATE_PRECISION=6 
-                -preserve_fid 
-                -skipfailures";
-
-			Console.WriteLine($"🔄 Converting {fileType.ToUpper()} to GeoJSON...");
-			var result1 = RunCommand(cmd1);
-
-			if (!result1.Success || !System.IO.File.Exists(geojsonFile))
-			{
-				throw new Exception($"Conversion failed: {result1.Error}");
-			}
-
-			// Chuyển đổi sang EPSG:4326
-			var dockerFinalName = Path.GetFileName(finalFile);
-			var cmd2 = $"docker exec vdcd-gdal ogr2ogr -t_srs EPSG:4326 /data/{dockerFinalName} /data/{dockerGeojsonName}";
-			var result2 = RunCommand(cmd2);
-
-			string importFile = geojsonFile;
-			if (result2.Success && System.IO.File.Exists(finalFile))
-			{
-				importFile = finalFile;
-				Console.WriteLine("✅ Reprojected to EPSG:4326");
-			}
-
-			// Import vào database với màu sắc
-			await ImportCadToFeatures(importFile, layer.Id);
-
-			// Publish vector lên GeoServer
-			await _geoserverService.PublishVectorLayerAsync(layer.Id);
-
-			Console.WriteLine($"✅ Successfully processed {fileType.ToUpper()} file");
-		}
-		catch (Exception ex)
-		{
-			Console.WriteLine($"❌ Error: {ex.Message}");
-			throw;
-		}
-		finally
-		{
-			if (System.IO.File.Exists(geojsonFile))
-				System.IO.File.Delete(geojsonFile);
-			if (System.IO.File.Exists(finalFile))
-				System.IO.File.Delete(finalFile);
-		}
-	}
-
-	private async Task ImportCadToFeatures(string geojsonPath, long layerId)
-	{
-		var geojson = await System.IO.File.ReadAllTextAsync(geojsonPath);
-		var geoJsonObject = JObject.Parse(geojson);
-		var features = geoJsonObject["features"] as JArray;
-
-		if (features == null || features.Count == 0)
-		{
-			Console.WriteLine("⚠️ No features found");
-			return;
-		}
-
-		var featuresBatch = new List<Feature>();
-		int count = 0;
-
-		foreach (var feature in features)
-		{
-			var properties = feature["properties"] as JObject;
-			var geometry = feature["geometry"]?.ToString();
-
-			if (string.IsNullOrEmpty(geometry)) continue;
-
-			// Xác định màu sắc từ properties CAD
-			var colors = ExtractColorFromCad(properties);
-
-			// Thêm màu sắc vào properties
-			properties["fill_color"] = colors.fill;
-			properties["stroke_color"] = colors.stroke;
-			properties["stroke_width"] = 2;
-			properties["fill_opacity"] = 0.7;
-
-			// Lấy tên đối tượng
-			properties["name"] = properties["Layer"]?.ToString() ??
-								 properties["Name"]?.ToString() ??
-								 $"Object_{count}";
-
-			try
-			{
-				var reader = new NetTopologySuite.IO.GeoJsonReader();
-				var geom = reader.Read<Geometry>(geometry);
-
-				var dbFeature = new Feature
-				{
-					LayerId = layerId,
-					Properties = properties?.ToString() ?? "{}",
-					Geom = geom
-				};
-
-				featuresBatch.Add(dbFeature);
-				count++;
-
-				if (count % 500 == 0)
-				{
-					foreach (var f in featuresBatch)
-						_featureRepository.Create(f);
-					await _context.SaveChangesAsync();
-					featuresBatch.Clear();
-					Console.WriteLine($"  ✅ Saved {count} features...");
-				}
-			}
-			catch (Exception ex)
-			{
-				Console.WriteLine($"  ⚠️ Error: {ex.Message}");
-			}
-		}
-
-		if (featuresBatch.Any())
-		{
-			foreach (var f in featuresBatch)
-				_featureRepository.Create(f);
-			await _context.SaveChangesAsync();
-		}
-
-		Console.WriteLine($"  ✅ Total: {count} features");
-	}
-
-	private (string fill, string stroke) ExtractColorFromCad(JObject properties)
-	{
-		var layerName = properties["Layer"]?.ToString() ?? "";
-
-		// Mapping màu theo tên layer
-		if (layerName.Contains("CT.") || layerName.Contains("Lô"))
-			return ("#90EE90", "#228B22");
-
-		if (layerName.Contains("Đường") || layerName.Contains("Road") || layerName.Contains("DT."))
-			return ("#D3D3D3", "#8B4513");
-
-		if (layerName.Contains("Sông") || layerName.Contains("River") || layerName.Contains("Hồ"))
-			return ("#87CEEB", "#0000FF");
-
-		if (layerName.Contains("Cây") || layerName.Contains("Tree"))
-			return ("#228B22", "#006400");
-
-		if (layerName.Contains("Trường") || layerName.Contains("School"))
-			return ("#FFB6C1", "#FF69B4");
-
-		if (layerName.Contains("Hưng") || layerName.Contains("Lam"))
-			return ("#FFD700", "#B8860B");
-
-		return ("#CCCCCC", "#666666");
-	}
-	#endregion
-
 	#region Helper Methods
 	private string GetDockerPath(string filePath)
 	{

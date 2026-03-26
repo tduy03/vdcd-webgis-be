@@ -13,12 +13,12 @@ namespace VDCD.Entities.Entities
 		public long Id { get; set; }
 		public long? ProjectId { get; set; }
 		public long? FileId { get; set; }
-		public string Name { get; set; }
-		public string GeomType { get; set; }
-		public string Description { get; set; }
-		public string LayerType { get; set; } // vector / raster
+		public string? Name { get; set; }
+		public string? GeomType { get; set; }
+		public string? Description { get; set; }
+		public string? LayerType { get; set; } // vector / raster
 		public string Srs { get; set; } = "EPSG:4326";
-		public string FilePath { get; set; }
-		public string Metadata { get; set; }
+		public string? FilePath { get; set; }
+		public string? Metadata { get; set; }
 	}
 }
