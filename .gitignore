@@ -5,3 +5,7 @@ obj/
 # appsettings.json
 # appsettings.*.json
 Uploads/
+*.user
+*.pubxml.user
+*.suo
+**/Properties/PublishProfiles/*.pubxml.user
