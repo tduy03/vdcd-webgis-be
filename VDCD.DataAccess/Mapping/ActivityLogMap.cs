@@ -21,7 +21,7 @@ namespace VDCD.DataAccess.Mapping
 			builder.Property(x => x.Description).HasColumnName("DESCRIPTION").HasMaxLength(1000);
 			builder.Property(x => x.IpAddress).HasColumnName("IP_ADDRESS").HasMaxLength(50);
 			builder.Property(x => x.UserAgent).HasColumnName("USER_AGENT").HasMaxLength(500);
-			builder.Property(x => x.CreatedAt).HasColumnName("CREATED_AT").HasColumnType("TIMESTAMP");
+			builder.Property(x => x.CreatedAt).HasColumnName("CREATED_AT").HasColumnType("timestamptz");
 		}
 	}
 }

@@ -45,6 +45,9 @@ namespace VDCD.DataAccess.Mapping
 				   .HasColumnName("filepath");
 			builder.Property(x => x.Metadata)
 				   .HasColumnName("metadata");
+			builder.Property(x => x.Status)
+				   .HasColumnName("status")
+				   .HasMaxLength(255);
 		}
 	}
 }

@@ -29,11 +29,23 @@ namespace VDCD.Areas.Admin.Controllers
 		[HttpGet("{id:int}")]
 		public async Task<IActionResult> Get(int id)
 		{
-			var user = await _userService.GetAsync(id);
-			if (user == null)
-				return NotFound();
+			try
+			{
+				var user = await _userService.GetAsync(id);
 
-			return Ok(user);
+				if (user == null)
+					return NotFound();
+
+				return Ok(user);
+			}
+			catch (UnauthorizedAccessException)
+			{
+				return StatusCode(403, "Forbidden");
+			}
+			catch (Exception ex)
+			{
+				return StatusCode(500, ex.Message);
+			}
 		}
 
 		[HttpPost]
@@ -49,9 +61,13 @@ namespace VDCD.Areas.Admin.Controllers
 					return Ok(new { id });
 				return CreatedAtAction(nameof(Get), new { id }, new { id });
 			}
-			catch (KeyNotFoundException)
+			catch (UnauthorizedAccessException)
 			{
-				return NotFound();
+				return StatusCode(403, "Forbidden");
+			}
+			catch (Exception ex)
+			{
+				return BadRequest(ex.Message);
 			}
 		}
 
@@ -67,6 +83,12 @@ namespace VDCD.Areas.Admin.Controllers
 			{
 				return NotFound();
 			}
+		}
+		[HttpGet("GetCurrentUser")]
+		public async Task<IActionResult> GetCurrentUser()
+		{
+			var users = await _userService.GetCurrentUser();
+			return Ok(users);
 		}
 	}
 }

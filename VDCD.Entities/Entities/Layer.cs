@@ -20,5 +20,6 @@ namespace VDCD.Entities.Entities
 		public string Srs { get; set; } = "EPSG:4326";
 		public string? FilePath { get; set; }
 		public string? Metadata { get; set; }
+		public string? Status { get; set; }
 	}
 }

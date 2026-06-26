@@ -12,6 +12,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
+using VDCD.Business.Helper;
 using VDCD.Business.IService;
 using VDCD.DataAccess;
 using VDCD.Entities.DTO.Request;
@@ -909,6 +910,11 @@ namespace VDCD.Business.Service
 <GeoServerLayer>
     <name>{fullLayerName}</name>
     <enabled>true</enabled>
+	<mimeFormats>
+        <string>image/png</string>
+        <string>image/jpeg</string>
+        <string>image/png8</string>
+    </mimeFormats>
     <gridSubsets>
         <gridSubset>
             <gridSetName>EPSG:4326</gridSetName>
@@ -953,6 +959,7 @@ namespace VDCD.Business.Service
 			}
 			catch (Exception ex)
 			{
+				LogHelper.LogError(ex);
 				_logger.LogError(ex, "Error enabling GWC");
 				return false;
 			}
@@ -1117,6 +1124,7 @@ namespace VDCD.Business.Service
 				};
 
 				layer.Metadata = JsonSerializer.Serialize(metadata);
+				layer.Status = "PUBLISHED";
 				_layerRepository.Update(layer);
 				await _context.SaveChangesAsync();
 
@@ -1125,6 +1133,7 @@ namespace VDCD.Business.Service
 			}
 			catch (Exception ex)
 			{
+				LogHelper.LogError(ex);
 				_logger.LogError(ex, "❌ Error publishing raster with GWC");
 				return false;
 			}
@@ -1219,6 +1228,7 @@ namespace VDCD.Business.Service
 			catch (Exception ex)
 			{
 				_logger.LogError(ex, "Error getting GWC info");
+				LogHelper.LogError(ex);
 				return new GwcInfoDto
 				{
 					Enabled = false,
@@ -1268,10 +1278,15 @@ namespace VDCD.Business.Service
 
 				if (success)
 				{
+					layer.Status = "CACHED";
+					_layerRepository.Update(layer);
+					await _context.SaveChangesAsync();
 					_logger.LogInformation($"✅ Seed cache started for {fullLayerName} with {selectedGridSet}");
 					return true;
 				}
-
+				layer.Status = "Faild Cache";
+				_layerRepository.Update(layer);
+				await _context.SaveChangesAsync();
 				// 6. Nếu thất bại, thử gridSet còn lại
 				var fallbackGridSet = selectedGridSet == "EPSG:4326" ? "EPSG:900913" : "EPSG:4326";
 				_logger.LogInformation($"Trying fallback grid set: {fallbackGridSet}");
@@ -1280,6 +1295,7 @@ namespace VDCD.Business.Service
 			}
 			catch (Exception ex)
 			{
+				LogHelper.LogError(ex);
 				_logger.LogError(ex, "Seed error");
 				return false;
 			}
@@ -1677,6 +1693,7 @@ namespace VDCD.Business.Service
 			}
 			catch (Exception ex)
 			{
+				LogHelper.LogError(ex);
 				_logger.LogError(ex, $"❌ Error getting layer detail for {layerId}");
 				return null;
 			}
@@ -1800,6 +1817,7 @@ namespace VDCD.Business.Service
 			}
 			catch (Exception ex)
 			{
+				LogHelper.LogError(ex);
 				_logger.LogError(ex, "Error getting layer bounds");
 				return null;
 			}
@@ -2337,19 +2355,23 @@ namespace VDCD.Business.Service
 
 					// Cập nhật layer.Srs
 					layer.Srs = $"EPSG:{srid}";
+					layer.Status = "PUBLISHED";
 					_layerRepository.Update(layer);
 					await _context.SaveChangesAsync();
 
 					_logger.LogInformation($"✅ Layer {geoserverLayerName} published with EPSG:{srid}");
 					return true;
 				}
-
+				layer.Status = "FAILED";
+				_layerRepository.Update(layer);
+				await _context.SaveChangesAsync();
 				var errorBody = await response.Content.ReadAsStringAsync();
 				_logger.LogError($"Publish failed: {response.StatusCode} - {errorBody}");
 				return false;
 			}
 			catch (Exception ex)
 			{
+
 				_logger.LogError(ex, $"Error publishing layer {layerId}");
 				return false;
 			}
@@ -2515,7 +2537,12 @@ namespace VDCD.Business.Service
 												$"&typeName={_workspace}:{storelayername}" +
 												$"&outputFormat=application/json" +
 												$"&filename={layer.Name}.geojson";
-
+				var wmsTemplateUrl = $"{baseUrl}/{_workspace}/wms?" +
+					 $"service=WMS&version=1.1.0&request=GetMap" +
+					 $"&layers={_workspace}:{storelayername}" +
+					 $"&format=image/png&transparent=true" +
+					 $"&srs=EPSG:5897" +
+					 $"&width={{width}}&height={{height}}&bbox={{bbox}}";
 				// ======================
 				// URL cho dữ liệu đã chuyển sang WGS84 (EPSG:4326)
 				// ======================
@@ -2581,12 +2608,12 @@ namespace VDCD.Business.Service
 					// URL GeoJSON đã chuyển sang WGS84
 					GeoJsonWgs84Url = wgs84GeoJsonUrl,
 					GeoJsonWgs84DownloadUrl = wgs84GeoJsonDownloadUrl,
-
+					
 					// URL khác
-					WmsUrl = $"{baseUrl}/{_workspace}/wms?service=WMS&version=1.1.1&request=GetMap&layers={_workspace}:{geoserverLayerName}&format=image/png&transparent=true",
+					WmsUrl = $"{baseUrl}/{_workspace}/wms?service=WMS&version=1.1.0&request=GetMap&layers={_workspace}:{geoserverLayerName}&format=image/png&transparent=true&srs=EPSG%3A5897",
 					WfsUrl = $"{baseUrl}/{_workspace}/ows?service=WFS&version=2.0.0&request=GetFeature&typeName={_workspace}:{geoserverLayerName}",
 					RestApiUrl = $"{baseUrl}/rest/workspaces/{_workspace}/datastores/{_datastore}/featuretypes/{geoserverLayerName}.json",
-
+					WmsTemplateUrl = wmsTemplateUrl,
 					// URL với các tham số tùy chọn
 					GeoJsonWithLimitUrl = geoJsonWithLimitUrl,
 					GeoJsonWithBboxUrl = geoJsonWithBboxUrl,
@@ -2951,6 +2978,7 @@ namespace VDCD.Business.Service
 			/// Metadata bổ sung (JSON string)
 			/// </summary>
 			public string? Metadata { get; set; }
+			public string? WmsTemplateUrl { get; set; }
 		}
 	}
 	
