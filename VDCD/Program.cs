@@ -9,10 +9,10 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Reflection;
 using System.Text;
 using VDCD.Business;
+using VDCD.Business.Helper;
 using VDCD.Business.RabbitMq;
 using VDCD.DataAccess;
 using VDCD.Entities.Models;
-
 var builder = WebApplication.CreateBuilder(args);
 
 // Add services to the container.
@@ -142,6 +142,8 @@ builder.Services.Configure<FormOptions>(options =>
 	options.MultipartBodyLengthLimit = int.MaxValue; // Không giới hạn
 	options.MemoryBufferThreshold = int.MaxValue;
 });
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddScoped<ICurrentUserService, CurrentUserService>();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(options =>
 {

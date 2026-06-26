@@ -22,8 +22,8 @@ namespace VDCD.DataAccess.Mapping
 			builder.Property(x => x.FullName).HasColumnName("FULL_NAME");
 			builder.Property(x => x.Phone).HasColumnName("PHONE");
 			builder.Property(x => x.Status).HasColumnName("STATUS");
-			builder.Property(x => x.CreatedAt).HasColumnName("CREATED_AT").HasColumnType("TIMESTAMP");
-			builder.Property(x => x.UpdatedAt).HasColumnName("UPDATED_AT").HasColumnType("TIMESTAMP");
+			builder.Property(x => x.CreatedAt).HasColumnName("CREATED_AT").HasColumnType("timestamptz");
+			builder.Property(x => x.UpdatedAt).HasColumnName("UPDATED_AT").HasColumnType("timestamptz");
 		}
 	}
 }

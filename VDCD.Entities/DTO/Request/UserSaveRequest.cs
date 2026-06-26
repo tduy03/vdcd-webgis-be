@@ -15,5 +15,6 @@ namespace VDCD.Entities.DTO.Request
 		public string? FullName { get; set; }
 		public string? Phone { get; set; }
 		public int Status { get; set; } = 1;
+		public string? RoleName { get; set; } // for assigning role to user
 	}
 }

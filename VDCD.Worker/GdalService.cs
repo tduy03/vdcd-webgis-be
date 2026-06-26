@@ -1,10 +1,12 @@
 ﻿using Microsoft.EntityFrameworkCore;
 using NetTopologySuite;
 using NetTopologySuite.Geometries;
+using NetTopologySuite.Geometries.Utilities;
 using Newtonsoft.Json.Linq;
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using VDCD.Business.Helper;
 using VDCD.Business.IService;
 using VDCD.DataAccess;
 using VDCD.Entities;
@@ -90,7 +92,8 @@ public class GdalService
 				originalFormat = "tif",
 				publishType = "direct",
 				processedAt = DateTime.UtcNow
-			})
+			}),
+			Status = "processing"
 		};
 
 		_layerRepository.Create(layer);
@@ -137,6 +140,10 @@ public class GdalService
 		}
 		catch (Exception ex)
 		{
+			layer.Status = "failed";
+			_layerRepository.Update(layer);
+			await _context.SaveChangesAsync();
+			LogHelper.LogError(ex);
 			Console.WriteLine($"❌ Error processing TIF: {ex.Message}");
 			throw;
 		}
@@ -214,7 +221,8 @@ public class GdalService
 			Description = $"DXF layer from {file.FileName}",
 			LayerType = "vector",
 			Srs = "EPSG:3405",  // 🔥 THAY ĐỔI: Dùng VN-2000 thay vì 4326
-			GeomType = "mixed"
+			GeomType = "mixed",
+			Status = "processing"
 		};
 
 		_layerRepository.Create(layer);
@@ -310,7 +318,9 @@ public class GdalService
 		}
 		catch (Exception ex)
 		{
+			LogHelper.LogError(ex);
 			Console.WriteLine($"❌ Error processing DXF: {ex.Message}");
+			layer.Status = "failed";
 			_layerRepository.Update(layer);
 			await _context.SaveChangesAsync();
 			throw;
@@ -330,6 +340,32 @@ public class GdalService
 	/// <summary>
 	/// Import DXF vào PostGIS với SRID xác định
 	/// </summary>
+	void RemoveZFromCoordinates(JArray coords)
+	{
+		if (coords == null) return;
+
+		for (int i = 0; i < coords.Count; i++)
+		{
+			var item = coords[i];
+			if (item is JArray point)
+			{
+				// Nếu là point coordinates array
+				if (point.Count > 0 && point[0] is JValue)
+				{
+					// Nếu có 3 phần tử (x,y,z) hoặc 4 phần tử (x,y,z,m)
+					while (point.Count > 2)
+					{
+						point.RemoveAt(point.Count - 1); // Xóa phần tử cuối (z hoặc m)
+					}
+				}
+				else
+				{
+					// Đệ quy cho multigeometry
+					RemoveZFromCoordinates(point);
+				}
+			}
+		}
+	}
 	private async Task ImportDxfToPostgisWithSrid(string geojsonPath, long layerId, DxfInfo dxfInfo, int targetSrid)
 	{
 		var geojson = await System.IO.File.ReadAllTextAsync(geojsonPath);
@@ -346,17 +382,32 @@ public class GdalService
 
 		var featuresBatch = new List<Feature>();
 		int count = 0;
+		int invalidCount = 0;
 		var stats = new Dictionary<string, int>();
 		var errors = new List<string>();
 
 		foreach (var feature in features)
 		{
 			var properties = feature["properties"] as JObject;
-			var geometry = feature["geometry"]?.ToString();
+			var geometryToken = feature["geometry"] as JObject;
+			var geomType = geometryToken?["type"]?.ToString() ?? "Unknown";
 
+			if (geometryToken != null)
+			{
+				// Validate và sửa geometry trước khi xử lý
+				if (!ValidateAndFixGeometry(geometryToken, geomType))
+				{
+					invalidCount++;
+					continue;
+				}
+
+				// Xóa Z coordinate trước khi convert sang string
+				RemoveZFromCoordinates(geometryToken["coordinates"] as JArray);
+			}
+
+			var geometry = geometryToken?.ToString();
 			if (string.IsNullOrEmpty(geometry)) continue;
 
-			var geomType = feature["geometry"]?["type"]?.ToString() ?? "Unknown";
 			stats[geomType] = stats.GetValueOrDefault(geomType) + 1;
 
 			try
@@ -364,22 +415,32 @@ public class GdalService
 				var reader = new NetTopologySuite.IO.GeoJsonReader();
 				var geom = reader.Read<Geometry>(geometry);
 
-				// 🔥 QUAN TRỌNG: Set SRID cho geometry
-				if (geom != null && geom.SRID == 0)
+				// Debug info
+				if (geom is LineString line)
 				{
-					geom.SRID = targetSrid;
+					Console.WriteLine($"   LineString has {line.NumPoints} points");
+					for (int i = 0; i < Math.Min(line.NumPoints, 2); i++)
+					{
+						var coord = line.GetCoordinateN(i);
+						Console.WriteLine($"Point {i}: X={coord.X}, Y={coord.Y}, Z={(double.IsNaN(coord.Z) ? "NaN" : coord.Z.ToString())}");
+					}
 				}
 
-				// Xử lý geometry (chuyển 3D sang 2D nếu cần)
-				/*if (geom.HasZ)
+				// Kiểm tra geometry hợp lệ
+				if (!IsValidGeometry(geom))
 				{
-					geom = FlattenGeometry(geom);
-				}*/
-				if (geom.HasZDimension())  // Sử dụng extension method
-				{
-					Console.WriteLine($"   Converting 3D to 2D for feature {count}");
-					geom = FlattenGeometry(geom);
+					Console.WriteLine($"   ⚠️ Skip invalid feature {count}");
+					invalidCount++;
+					continue;
 				}
+
+				// Force to 3D
+				geom = GeometryHelper.ForceTo3D(geom, targetSrid);
+				geom = GeometryHelper.RemoveM(geom, targetSrid);
+
+				// Set SRID
+				geom.SRID = targetSrid;
+
 				// Lấy màu sắc từ DXF properties
 				var colors = ExtractColorFromDxfProperties(properties);
 
@@ -399,8 +460,6 @@ public class GdalService
 				properties["display_name"] = properties["dxf_layer"]?.ToString() ??
 											  properties["Name"]?.ToString() ??
 											  $"{geomType}_{count}";
-
-				// 🔥 THÊM SRID VÀO PROPERTIES
 				properties["srid"] = targetSrid.ToString();
 
 				var dbFeature = new Feature
@@ -435,7 +494,8 @@ public class GdalService
 		}
 
 		Console.WriteLine($"   📊 Statistics:");
-		Console.WriteLine($"      Total features: {count}");
+		Console.WriteLine($"      Total valid features: {count}");
+		Console.WriteLine($"      Invalid features: {invalidCount}");
 		Console.WriteLine($"      SRID: {targetSrid}");
 		foreach (var stat in stats.OrderByDescending(x => x.Value))
 		{
@@ -445,6 +505,102 @@ public class GdalService
 		{
 			Console.WriteLine($"      ⚠️ Errors: {errors.Count}");
 		}
+	}
+	private bool ValidateAndFixGeometry(JObject geometryToken, string geomType)
+	{
+		if (geometryToken == null) return false;
+
+		var coordinates = geometryToken["coordinates"] as JArray;
+		if (coordinates == null) return false;
+
+		// Sửa Polygon
+		if (geomType == "Polygon")
+		{
+			// Polygon coordinates là array of rings (mỗi ring là array of points)
+			for (int i = 0; i < coordinates.Count; i++)
+			{
+				var ring = coordinates[i] as JArray;
+				if (ring != null && ring.Count < 4)
+				{
+					Console.WriteLine($"   ⚠️ Polygon ring {i} has only {ring.Count} points (need at least 4), skipping...");
+					return false;
+				}
+			}
+		}
+		// Sửa MultiPolygon
+		else if (geomType == "MultiPolygon")
+		{
+			for (int i = 0; i < coordinates.Count; i++)
+			{
+				var polygon = coordinates[i] as JArray;
+				if (polygon != null)
+				{
+					for (int j = 0; j < polygon.Count; j++)
+					{
+						var ring = polygon[j] as JArray;
+						if (ring != null && ring.Count < 4)
+						{
+							Console.WriteLine($"   ⚠️ MultiPolygon polygon {i}, ring {j} has only {ring.Count} points, skipping...");
+							return false;
+						}
+					}
+				}
+			}
+		}
+
+		return true;
+	}
+	private bool IsValidGeometry(Geometry geom)
+	{
+		if (geom == null) return false;
+		if (geom.IsEmpty) return false;
+
+		// Kiểm tra LineString phải có ít nhất 2 điểm
+		if (geom is LineString line)
+		{
+			if (line.NumPoints < 2)
+			{
+				Console.WriteLine($"   ⚠️ Skip LineString with only {line.NumPoints} point(s)");
+				return false;
+			}
+
+			// Kiểm tra các điểm có hợp lệ không (không phải NaN/Infinity)
+			for (int i = 0; i < line.NumPoints; i++)
+			{
+				var coord = line.GetCoordinateN(i);
+				if (double.IsNaN(coord.X) || double.IsNaN(coord.Y) || double.IsInfinity(coord.X) || double.IsInfinity(coord.Y))
+				{
+					Console.WriteLine($"   ⚠️ LineString has invalid coordinate at index {i}");
+					return false;
+				}
+			}
+		}
+
+		// Kiểm tra Polygon
+		if (geom is Polygon poly)
+		{
+			if (poly.ExteriorRing == null || poly.ExteriorRing.NumPoints < 4)
+			{
+				Console.WriteLine($"   ⚠️ Skip Polygon with insufficient points (need at least 4, has {poly.ExteriorRing?.NumPoints ?? 0})");
+				return false;
+			}
+		}
+
+		// Kiểm tra MultiLineString
+		if (geom is MultiLineString multiLine)
+		{
+			for (int i = 0; i < multiLine.NumGeometries; i++)
+			{
+				var line2 = multiLine.GetGeometryN(i) as LineString;
+				if (line2 != null && line2.NumPoints < 2)
+				{
+					Console.WriteLine($"   ⚠️ Skip MultiLineString: sub-line {i} has only {line2.NumPoints} point(s)");
+					return false;
+				}
+			}
+		}
+
+		return true;
 	}
 	// Hoặc cách 2: Ép kiểu và kiểm tra
 	/// <summary>

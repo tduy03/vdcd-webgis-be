@@ -1,4 +1,6 @@
-﻿using Microsoft.AspNetCore.Mvc;
+﻿using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
 using VDCD.Business.IService;
 using VDCD.Entities.Entities;
 
@@ -6,6 +8,7 @@ namespace VDCD.Areas.Admin.Controllers
 {
 	[Route("api/admin/[controller]")]
 	[ApiController]
+//	[Authorize(AuthenticationSchemes = JwtBearerDefaults.AuthenticationScheme)]
 	public class ProjectsController : Controller
 	{
 		private readonly IProjectService _projectService;
