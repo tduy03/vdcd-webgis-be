@@ -40,12 +40,12 @@ namespace VDCD.Business.Service
 		}
 		public async Task<List<Project>> GetAllAsync()
 		{
-			var cacheKey = "project:all";
+/*			var cacheKey = "project:all";
 			var cached = await _cacheService.GetAsync<List<Project>>(cacheKey);
 			if (cached != null)
-				return cached;
+				return cached;*/
 			var projects = _repoProject.Gets(true).ToList();
-			await _cacheService.SetAsync(cacheKey, projects);
+		//	await _cacheService.SetAsync(cacheKey, projects);
 			return projects;
 		}
 		public async Task<bool> CreateAsync(Project project)

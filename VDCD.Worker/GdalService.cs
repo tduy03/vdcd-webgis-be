@@ -103,9 +103,9 @@ public class GdalService
 		{
 			// Lấy thông tin ảnh - lưu vào Metadata thay vì tạo trường mới
 			var tifInfo = await GetTifInfo(file.FilePath);
-
-			// Cập nhật metadata với thông tin chi tiết
-			var metadata = JsonSerializer.Deserialize<Dictionary<string, object>>(layer.Metadata);
+		//	tifInfo.Srs = "EPSG:4756";
+            // Cập nhật metadata với thông tin chi tiết
+            var metadata = JsonSerializer.Deserialize<Dictionary<string, object>>(layer.Metadata);
 			metadata["width"] = tifInfo.Width;
 			metadata["height"] = tifInfo.Height;
 			metadata["numBands"] = tifInfo.NumBands;

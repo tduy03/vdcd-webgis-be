@@ -1,35 +1,6 @@
 ﻿version: '3.8'
 
 services:
-  api:
-    build: .
-    container_name: vdcd-api
-    ports:
-      - "5000:8080"
-    depends_on:
-      - redis
-      - rabbitmq
-      - postgres
-      - keycloak
-    environment:
-      ASPNETCORE_ENVIRONMENT: Development
-      Redis__ConnectionString: redis:6379
-      ConnectionStrings__DefaultConnection: Host=postgres;Port=5432;Database=vdcd_gis;Username=postgres;Password=123456
-      RabbitMQ__Host: rabbitmq
-      RabbitMQ__Port: 5672
-      RabbitMQ__User: guest
-      RabbitMQ__Password: guest
-      Keycloak__ServerUrl: http://keycloak:8080
-      Geoserver__Url: http://geoserver:8080/geoserver
-      Geoserver__Username: admin
-      Geoserver__Password: admin
-      Geoserver__Workspace: ne
-    volumes:
-      - D:/Product/Webgis/BaseBackend/VDCD/Uploads:/app/Uploads
-    networks:
-      - vdcd-network
-    restart: unless-stopped
-
   redis:
     image: redis:7
     container_name: vdcd-redis
@@ -99,7 +70,7 @@ services:
       CATALINA_OPTS: "-DGEOSERVER_XSTREAM_WHITELIST=* -Dorg.geoserver.fileSandbox.enabled=false"
       JAVA_OPTS: "-Dorg.geoserver.turbojpeg=false"
     volumes:
-      - /d/Product/Webgis/BaseBackend/VDCD/Uploads:/data
+      - /G/VDCD-Webigs-BE/VDCD/Uploads:/data
     depends_on:
       - postgres
     networks:
@@ -112,7 +83,7 @@ services:
     stdin_open: true
     tty: true
     volumes:
-      - D:/Product/Webgis/BaseBackend/VDCD/Uploads:/data
+      - G:/VDCD-Webigs-BE/VDCD/Uploads:/data
     networks:
       - vdcd-network
     restart: unless-stopped

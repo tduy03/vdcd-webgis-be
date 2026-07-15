@@ -6,6 +6,7 @@ using ProjNet.CoordinateSystems.Transformations;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.Linq;
 using System.Net.Http.Headers;
 using System.Text;
@@ -920,10 +921,10 @@ namespace VDCD.Business.Service
             <gridSetName>EPSG:4326</gridSetName>
             <extent>
                 <coords>
-                    <double>{realBounds[0]}</double>
-                    <double>{realBounds[1]}</double>
-                    <double>{realBounds[2]}</double>
-                    <double>{realBounds[3]}</double>
+                    <double>{realBounds[0].ToString(CultureInfo.InvariantCulture)}</double>
+                    <double>{realBounds[1].ToString(CultureInfo.InvariantCulture)}</double>
+                    <double>{realBounds[2].ToString(CultureInfo.InvariantCulture)}</double>
+                    <double>{realBounds[3].ToString(CultureInfo.InvariantCulture)}</double>
                 </coords>
             </extent>
         </gridSubset>
@@ -1046,7 +1047,7 @@ namespace VDCD.Business.Service
 		public async Task<bool> PublishDirectRasterWithGWCAsync(Layer layer)
 		{
 			try
-			{
+			{ 
 				if (string.IsNullOrEmpty(layer.FilePath) || !System.IO.File.Exists(layer.FilePath))
 				{
 					_logger.LogError($"File not found: {layer.FilePath}");
